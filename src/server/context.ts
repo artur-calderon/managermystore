@@ -7,12 +7,13 @@ import { roleValues, type Role } from "@/lib/db/schema";
 import { getMemberships, isUserActive } from "@/modules/tenancy/service";
 
 import { canAccessPage, homePathFor } from "./authorization";
+import { isSuperadmin } from "./superadmin";
 
 export const ESTABLISHMENT_COOKIE = "mms_establishment";
 
 type SessionActorResolution =
   | { actor: SessionActor; redirectTo?: undefined }
-  | { actor?: undefined; redirectTo: "/entrar" | "/cadastrar" | "/estabelecimentos" };
+  | { actor?: undefined; redirectTo: "/entrar" | "/sem-acesso" | "/admin" | "/estabelecimentos" };
 
 export type SessionActor = {
   userId: string;
@@ -41,7 +42,8 @@ export async function resolveActor(): Promise<SessionActorResolution> {
     return { redirectTo: "/entrar" };
   }
   if (memberships.length === 0) {
-    return { redirectTo: "/cadastrar" };
+    // Sem loja ativa: o superadmin vai para a área da plataforma; os demais veem o aviso.
+    return { redirectTo: (await isSuperadmin(session.user.id)) ? "/admin" : "/sem-acesso" };
   }
 
   const selected = (await cookies()).get(ESTABLISHMENT_COOKIE)?.value;
@@ -97,4 +99,14 @@ export async function requirePageActor(path: string) {
     redirect(homePathFor(actor.role));
   }
   return actor;
+}
+
+/** Para a área da plataforma: quem não é superadmin volta para o painel (ou para o login). */
+export async function requireSuperadmin() {
+  await connection();
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) redirect("/entrar");
+  if (!(await isSuperadmin(userId))) redirect("/painel");
+  return { userId, userName: session?.user?.name || session?.user?.email || "Administrador" };
 }

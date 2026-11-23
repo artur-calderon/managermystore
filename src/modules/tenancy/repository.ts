@@ -136,8 +136,28 @@ export async function listActiveMemberships(db: Db, userId: string) {
         eq(establishmentMembers.userId, userId),
         isNull(establishmentMembers.deletedAt),
         isNull(establishments.deletedAt),
+        // Loja suspensa pela plataforma bloqueia o acesso de toda a equipe.
+        eq(establishments.status, "active"),
       ),
     );
+}
+
+/** A pessoa tem vínculo só com lojas suspensas (para explicar por que não consegue entrar). */
+export async function hasSuspendedMembership(db: Db, userId: string) {
+  const [row] = await db
+    .select({ id: establishmentMembers.id })
+    .from(establishmentMembers)
+    .innerJoin(establishments, eq(establishments.id, establishmentMembers.establishmentId))
+    .where(
+      and(
+        eq(establishmentMembers.userId, userId),
+        isNull(establishmentMembers.deletedAt),
+        isNull(establishments.deletedAt),
+        eq(establishments.status, "suspended"),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 export async function findEstablishment(db: Db, establishmentId: string) {

@@ -45,9 +45,12 @@ import {
   getReport,
 } from "@/modules/reports/service";
 import { createTable } from "@/modules/tables/service";
+import { createStore, listPlatformStores, setStoreStatus } from "@/modules/platform/service";
 import {
   addMember,
   getMembers,
+  getMemberships,
+  hasOnlySuspendedStores,
   registerEstablishment,
   removeMember,
   setEstablishmentOpen,
@@ -290,6 +293,53 @@ describe("estabelecimento e pedidos", () => {
     // Fechar de novo não duplica a entrada.
     await expect(closeOrder(owner, first.id, "cash")).rejects.toMatchObject({ code: "invalid_transition" });
     expect(await listCashMovements(owner)).toHaveLength(2);
+  });
+
+  it("só o superadmin cria e suspende lojas, e a suspensão bloqueia o acesso", async () => {
+    const admin = await openStore("plataforma");
+    const other = await openStore("lojista");
+    process.env.SUPERADMIN_EMAILS = admin.user.email ?? "";
+    try {
+      await expect(
+        createStore(other.user.id, { establishmentName: "Loja X", ownerName: "X", ownerEmail: uniqueEmail("x"), ownerPassword: "senha-segura-1" }),
+      ).rejects.toMatchObject({ code: "forbidden" });
+      await expect(listPlatformStores(other.user.id)).rejects.toMatchObject({ code: "forbidden" });
+
+      // E-mail novo exige senha inicial; e-mail existente vira dono sem trocar a senha.
+      await expect(
+        createStore(admin.user.id, { establishmentName: "Sem senha", ownerName: "Novo", ownerEmail: uniqueEmail("novo") }),
+      ).rejects.toMatchObject({ code: "password_required" });
+      const created = await createStore(admin.user.id, {
+        establishmentName: "Bar do Teste",
+        ownerName: "Dona Nova",
+        ownerEmail: uniqueEmail("dona"),
+        ownerPassword: "senha-segura-1",
+      });
+      tenants.push({ establishmentId: created.establishment.id, userIds: [created.user.id] });
+      expect(created.createdUser).toBe(true);
+      const second = await createStore(admin.user.id, {
+        establishmentName: "Filial do Lojista",
+        ownerName: "Ignorado",
+        ownerEmail: other.user.email ?? "",
+      });
+      // Remove antes da loja do lojista: o vínculo dele com esta filial impediria apagar a conta.
+      tenants.unshift({ establishmentId: second.establishment.id, userIds: [] });
+      expect(second.createdUser).toBe(false);
+      expect(second.user.id).toBe(other.user.id);
+
+      const listed = await listPlatformStores(admin.user.id);
+      expect(listed.find((store) => store.id === created.establishment.id)).toMatchObject({ status: "active", memberCount: 1 });
+
+      expect(await getMemberships(created.user.id)).toHaveLength(1);
+      await setStoreStatus(admin.user.id, created.establishment.id, "suspended");
+      expect(await getMemberships(created.user.id)).toHaveLength(0);
+      expect(await hasOnlySuspendedStores(created.user.id)).toBe(true);
+      await expect(setStoreStatus(other.user.id, created.establishment.id, "active")).rejects.toMatchObject({ code: "forbidden" });
+      await setStoreStatus(admin.user.id, created.establishment.id, "active");
+      expect(await getMemberships(created.user.id)).toHaveLength(1);
+    } finally {
+      delete process.env.SUPERADMIN_EMAILS;
+    }
   });
 
   it("configura o delivery e segue o fluxo com saída para entrega", async () => {

@@ -20,6 +20,7 @@ import {
   insertEstablishment,
   insertMember,
   insertUser,
+  hasSuspendedMembership,
   listActiveMemberships,
   listMembers,
   lockEstablishment,
@@ -80,6 +81,39 @@ export async function registerEstablishment(input: {
     });
 
     return { user, establishment, member };
+  });
+}
+
+/**
+ * Cria uma loja com o proprietário (uso do superadmin). Se o e-mail já tem conta, essa pessoa vira dona
+ * da nova loja e mantém a senha atual; senão, a conta é criada com a senha inicial informada.
+ */
+export async function createEstablishmentWithOwner(input: {
+  establishmentName: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPassword?: string;
+}) {
+  const email = input.ownerEmail.trim().toLowerCase();
+  const passwordHash = input.ownerPassword ? await hashPassword(input.ownerPassword) : null;
+
+  return transaction(async (tx) => {
+    const existing = await findUserByEmail(tx, email);
+    if (!existing && !passwordHash) {
+      throw new AppError("password_required", "Informe uma senha inicial para o novo proprietário.");
+    }
+
+    const user =
+      existing ??
+      (await insertUser(tx, { name: input.ownerName.trim(), email, passwordHash: passwordHash as string }));
+    const establishment = await reserveSlug(tx, input.establishmentName);
+    const member = await insertMember(tx, {
+      establishmentId: establishment.id,
+      userId: user.id,
+      role: "owner",
+    });
+
+    return { user, establishment, member, createdUser: !existing };
   });
 }
 
@@ -254,8 +288,13 @@ export async function isUserActive(userId: string) {
   return Boolean(user) && !user.disabledAt;
 }
 
+/** Lojas ativas em que a pessoa trabalha (lojas suspensas ficam de fora). */
 export async function getMemberships(userId: string) {
   return listActiveMemberships(db, userId);
+}
+
+export async function hasOnlySuspendedStores(userId: string) {
+  return hasSuspendedMembership(db, userId);
 }
 
 export async function getMembers(actor: Actor) {

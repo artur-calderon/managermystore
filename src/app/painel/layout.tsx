@@ -7,6 +7,7 @@ import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor, isAcceptingOrders } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
 import { requireActor } from "@/server/context";
+import { isSuperadmin } from "@/server/superadmin";
 
 
 export default function PainelLayout({ children }: { children: React.ReactNode }) {
@@ -20,11 +21,12 @@ export default function PainelLayout({ children }: { children: React.ReactNode }
 async function PainelFrame({ children }: { children: React.ReactNode }) {
   const actor = await requireActor();
   const establishment = await getEstablishmentForActor(actor);
-  const [tables, orders] = await Promise.all([
+  const [tables, orders, superadmin] = await Promise.all([
     can(actor.role, "tables.view") ? listTables(actor.establishmentId) : Promise.resolve(null),
     can(actor.role, "orders.view")
       ? listOrders(actor.establishmentId, [...activeOrderStatuses])
       : Promise.resolve(null),
+    isSuperadmin(actor.userId),
   ]);
   const visibleTables = tables?.filter((table) => !table.deletedAt) ?? null;
 
@@ -37,6 +39,7 @@ async function PainelFrame({ children }: { children: React.ReactNode }) {
       activeOrders={orders?.length ?? null}
       occupiedTables={visibleTables?.filter((table) => table.occupied).length ?? null}
       totalTables={visibleTables?.length ?? null}
+      superadmin={superadmin}
     >
       {children}
     </DashboardShell>

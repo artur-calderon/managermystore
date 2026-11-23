@@ -5,51 +5,22 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/lib/auth";
-import { loginSchema, memberSchema, registerSchema } from "@/lib/validations/forms";
+import { loginSchema, memberSchema } from "@/lib/validations/forms";
 import { ESTABLISHMENT_COOKIE, requireActor, requireUserId } from "@/server/context";
 import { actionError, type ActionState } from "@/server/action";
+import { homePathFor } from "@/server/authorization";
 import { clientIp } from "@/server/login-throttle";
+import { isSuperadmin } from "@/server/superadmin";
+import { roleValues, type Role } from "@/lib/db/schema";
 
 import {
   addMember,
   getMemberships,
-  registerEstablishment,
   removeMember,
   setEstablishmentOpen,
   transferOwnership,
   updateEstablishment,
 } from "./service";
-
-export async function registerAction(_state: ActionState, formData: FormData): Promise<ActionState> {
-  const parsed = registerSchema.safeParse({
-    userName: formData.get("userName"),
-    email: formData.get("email"),
-    password: formData.get("password"),
-    establishmentName: formData.get("establishmentName"),
-  });
-
-  if (!parsed.success) {
-    return { error: parsed.error.issues[0]?.message ?? "Dados inválidos." };
-  }
-
-  try {
-    const result = await registerEstablishment(parsed.data);
-    (await cookies()).set(ESTABLISHMENT_COOKIE, result.establishment.id, {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-    });
-    await signIn("credentials", {
-      email: parsed.data.email,
-      password: parsed.data.password,
-      redirectTo: "/painel",
-    });
-  } catch (error) {
-    return actionError(error);
-  }
-
-  return null;
-}
 
 export async function loginAction(_state: ActionState, formData: FormData): Promise<ActionState> {
   const parsed = loginSchema.safeParse({
@@ -64,7 +35,14 @@ export async function loginAction(_state: ActionState, formData: FormData): Prom
   try {
     const userId = await resolveUserAfterLogin(parsed.data.email, parsed.data.password);
     const memberships = await getMemberships(userId);
-    const destination = memberships.length === 1 ? "/painel" : "/estabelecimentos";
+    const destination =
+      memberships.length === 1
+        ? homePathFor(asRole(memberships[0].role))
+        : memberships.length > 1
+          ? "/estabelecimentos"
+          : (await isSuperadmin(userId))
+            ? "/admin"
+            : "/sem-acesso";
 
     if (memberships.length === 1) {
       (await cookies()).set(ESTABLISHMENT_COOKIE, memberships[0].establishmentId, {
@@ -96,7 +74,7 @@ async function resolveUserAfterLogin(email: string, password: string) {
 }
 
 export async function logoutAction() {
-  await signOut({ redirectTo: "/entrar" });
+  await signOut({ redirectTo: "/" });
 }
 
 export async function selectEstablishmentAction(formData: FormData) {
@@ -197,4 +175,8 @@ export async function updateEstablishmentAction(
   } catch (error) {
     return actionError(error);
   }
+}
+
+function asRole(value: string): Role {
+  return (roleValues as readonly string[]).includes(value) ? (value as Role) : "waiter";
 }

@@ -43,10 +43,13 @@ export function BoundForm({
 export function SubmitButton({
   children,
   pendingLabel,
+  className = "inline-flex h-8 w-fit items-center rounded bg-primary px-3 text-body-medium font-medium text-on-primary",
 }: {
   children: React.ReactNode;
   /** Texto enquanto envia, de acordo com a ação (ex.: "Entrando…", "Registrando…"). */
   pendingLabel: string;
+  /** Substitui o visual padrão do botão. */
+  className?: string;
 }) {
   const { pending } = useFormStatus();
 
@@ -54,7 +57,7 @@ export function SubmitButton({
     <button
       type="submit"
       disabled={pending}
-      className="inline-flex h-8 w-fit items-center rounded bg-primary px-3 text-body-medium font-medium text-on-primary disabled:opacity-60"
+      className={`${className} disabled:opacity-60`}
     >
       {pending ? pendingLabel : children}
     </button>

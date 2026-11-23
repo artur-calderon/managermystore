@@ -1,10 +1,15 @@
 import { z } from "zod";
 
-export const registerSchema = z.object({
-  userName: z.string().trim().min(2, "Informe seu nome."),
-  email: z.email("Informe um e-mail válido."),
-  password: z.string().min(8, "A senha precisa ter pelo menos 8 caracteres."),
-  establishmentName: z.string().trim().min(3, "Informe o nome do estabelecimento."),
+/** Nova loja criada pelo superadmin. Senha só é exigida quando o e-mail ainda não tem conta. */
+export const createStoreSchema = z.object({
+  establishmentName: z.string().trim().min(3, "Informe o nome da loja."),
+  ownerName: z.string().trim().min(2, "Informe o nome do proprietário."),
+  ownerEmail: z.email("Informe um e-mail válido."),
+  ownerPassword: z
+    .string()
+    .optional()
+    .transform((value) => (value ? value : undefined))
+    .refine((value) => value === undefined || value.length >= 8, "A senha inicial precisa ter pelo menos 8 caracteres."),
 });
 
 export const loginSchema = z.object({

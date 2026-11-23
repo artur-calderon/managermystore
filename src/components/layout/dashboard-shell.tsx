@@ -12,6 +12,7 @@ export function DashboardShell({
   activeOrders,
   occupiedTables,
   totalTables,
+  superadmin = false,
   children,
 }: {
   role: Role;
@@ -21,6 +22,8 @@ export function DashboardShell({
   activeOrders: number | null;
   occupiedTables: number | null;
   totalTables: number | null;
+  /** Superadmin vê o atalho para a área da plataforma (lojas). */
+  superadmin?: boolean;
   children: React.ReactNode;
 }) {
   const groups = navigationFor(role, {
@@ -28,6 +31,9 @@ export function DashboardShell({
     tables:
       occupiedTables === null || totalTables === null ? undefined : `${occupiedTables}/${totalTables}`,
   });
+  if (superadmin) {
+    groups.push({ label: "Plataforma", items: [{ href: "/admin", label: "Lojas da plataforma", icon: "storefront", badge: undefined }] });
+  }
 
   return (
     <DashboardFrame
