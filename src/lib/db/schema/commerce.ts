@@ -448,6 +448,8 @@ export const deliverySettings = pgTable(
       .references(() => establishments.id, { onDelete: "cascade" }),
     enabled: boolean("enabled").notNull().default(false),
     fee: money("fee").notNull().default("0"),
+    // Pedidos com subtotal a partir deste valor não pagam taxa de entrega (nulo = sem entrega grátis).
+    freeDeliveryFrom: money("free_delivery_from"),
     paymentMethods: text("payment_methods")
       .array()
       .notNull()
@@ -462,6 +464,10 @@ export const deliverySettings = pgTable(
   },
   (table) => [
     check("delivery_settings_fee_check", sql`${table.fee} >= 0`),
+    check(
+      "delivery_settings_free_delivery_from_check",
+      sql`${table.freeDeliveryFrom} is null or ${table.freeDeliveryFrom} >= 0`,
+    ),
     check(
       "delivery_settings_payment_methods_check",
       sql`${table.paymentMethods} <@ array['cash', 'pix', 'credit_card', 'debit_card', 'meal_voucher']::text[]`,

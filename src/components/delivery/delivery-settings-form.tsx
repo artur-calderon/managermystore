@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 
 import { BoundForm, SubmitButton } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
@@ -14,7 +15,7 @@ import {
 import { updateDeliverySettingsAction } from "@/modules/delivery/actions";
 import { setStoreOpenAction } from "@/modules/tenancy/actions";
 
-type Settings = { enabled: boolean; fee: string; paymentMethods: PaymentMethod[] };
+type Settings = { enabled: boolean; fee: string; freeDeliveryFrom: string | null; paymentMethods: PaymentMethod[] };
 
 const flow = [
   { icon: "fiber_new", label: "Novo" },
@@ -37,6 +38,7 @@ export function DeliverySettingsForm({
 }) {
   const [enabled, setEnabled] = useState(settings.enabled);
   const [fee, setFee] = useState(settings.fee.replace(".", ","));
+  const [freeFrom, setFreeFrom] = useState(settings.freeDeliveryFrom?.replace(".", ",") ?? "");
   const [methods, setMethods] = useState<PaymentMethod[]>(settings.paymentMethods);
 
   function toggleMethod(method: PaymentMethod) {
@@ -74,16 +76,17 @@ export function DeliverySettingsForm({
         </Link>
       </div>
 
-      <StoreOpenCard open={storeOpen} suspended={suspended} />
+      <StoreOpenCard open={storeOpen} suspended={suspended} deliveryEnabled={settings.enabled} />
 
       <div className="grid grid-cols-1 items-start gap-space-lg lg:grid-cols-12">
-        <BoundForm action={updateDeliverySettingsAction} className="flex flex-col gap-space-md lg:col-span-7">
+        <BoundForm action={updateDeliverySettingsAction} keepValues className="flex flex-col gap-space-md lg:col-span-7">
           <section className="flex flex-col gap-space-md rounded-xl bg-surface-container-lowest p-space-lg shadow-sm">
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <span>
                 <span className="block text-body-medium font-semibold text-on-surface">Aceitar pedidos de delivery</span>
                 <span className="mt-0.5 block text-label-regular text-on-surface-variant">
-                  Desligado, a loja continua funcionando só com salão e balcão, sem nenhuma mudança no fluxo.
+                  Salva assim que você liga ou desliga. Desligado, a loja continua funcionando só com salão e balcão, sem
+                  nenhuma mudança no fluxo.
                 </span>
               </span>
               <span className="relative inline-flex h-6 w-10 shrink-0 items-center">
@@ -91,7 +94,12 @@ export function DeliverySettingsForm({
                   type="checkbox"
                   name="enabled"
                   checked={enabled}
-                  onChange={(event) => setEnabled(event.target.checked)}
+                  onChange={(event) => {
+                    const form = event.currentTarget.form;
+                    // A chave salva na hora: renderiza o novo estado (campos ocultos) e envia o formulário.
+                    flushSync(() => setEnabled(event.target.checked));
+                    form?.requestSubmit();
+                  }}
                   className="peer sr-only"
                 />
                 <span className="h-6 w-10 rounded-full bg-outline-variant transition-colors peer-checked:bg-primary peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40" />
@@ -121,6 +129,27 @@ export function DeliverySettingsForm({
                   onChange={(event) => setFee(event.target.value)}
                   placeholder="0,00"
                   className="h-9 w-full rounded border border-outline-variant/40 bg-surface-container-low pr-2 pl-8 text-body-medium font-medium text-on-surface outline-none focus:border-primary"
+                />
+              </span>
+            </label>
+
+            <label className="grid gap-1 text-label-regular font-medium text-on-surface">
+              <span className="flex items-center gap-1.5">
+                <Icon name="redeem" className="text-primary" />
+                Entrega grátis a partir de
+              </span>
+              <span className="text-label-micro font-normal text-on-surface-variant">
+                Pedidos com subtotal a partir deste valor não pagam a taxa. Deixe em branco para sempre cobrar.
+              </span>
+              <span className="relative mt-1 max-w-48">
+                <span className="absolute top-2 left-2.5 text-label-micro text-outline">R$</span>
+                <input
+                  name="freeDeliveryFrom"
+                  inputMode="decimal"
+                  value={freeFrom}
+                  onChange={(event) => setFreeFrom(event.target.value)}
+                  placeholder="Sem entrega grátis"
+                  className="h-9 w-full rounded border border-outline-variant/40 bg-surface-container-low pr-2 pl-8 text-body-medium font-medium text-on-surface outline-none placeholder:font-normal placeholder:text-outline focus:border-primary"
                 />
               </span>
             </label>
@@ -167,6 +196,7 @@ export function DeliverySettingsForm({
           {!enabled ? (
             <>
               <input type="hidden" name="fee" value={fee} />
+              <input type="hidden" name="freeDeliveryFrom" value={freeFrom} />
               {methods.map((method) => (
                 <input key={method} type="hidden" name="paymentMethods" value={method} />
               ))}
@@ -213,7 +243,15 @@ export function DeliverySettingsForm({
   );
 }
 
-function StoreOpenCard({ open, suspended }: { open: boolean; suspended: boolean }) {
+function StoreOpenCard({
+  open,
+  suspended,
+  deliveryEnabled,
+}: {
+  open: boolean;
+  suspended: boolean;
+  deliveryEnabled: boolean;
+}) {
   const accepting = open && !suspended;
 
   return (
@@ -238,7 +276,9 @@ function StoreOpenCard({ open, suspended }: { open: boolean; suspended: boolean 
             {suspended
               ? "O cardápio digital mostra a loja como fechada até a suspensão ser removida."
               : open
-                ? "O cardápio digital recebe pedidos normalmente."
+                ? deliveryEnabled
+                  ? "O cardápio digital recebe pedidos normalmente."
+                  : "O delivery está desligado: o cardápio mostra um aviso de que não está aceitando pedidos online."
                 : "O cardápio digital continua visível, com o aviso de fechado e os produtos desabilitados."}
           </p>
         </div>

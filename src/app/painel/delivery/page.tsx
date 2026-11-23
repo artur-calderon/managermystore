@@ -3,7 +3,9 @@ import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
 import { DeliverySettingsForm } from "@/components/delivery/delivery-settings-form";
+import { StoreProfileForm } from "@/components/delivery/store-profile-form";
 import { getDeliverySettings } from "@/modules/delivery/service";
+import { getStoreProfile } from "@/modules/store-profile/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
 import { requirePageActor } from "@/server/context";
@@ -23,17 +25,21 @@ async function Delivery() {
     redirect("/painel");
   }
 
-  const [settings, establishment] = await Promise.all([
+  const [settings, establishment, profile] = await Promise.all([
     getDeliverySettings(actor.establishmentId),
     getEstablishmentForActor(actor),
+    getStoreProfile(actor.establishmentId),
   ]);
 
   return (
-    <DeliverySettingsForm
-      settings={settings}
-      storeHref={`/loja/${actor.slug}`}
-      storeOpen={establishment.isOpen}
-      suspended={establishment.status !== "active"}
-    />
+    <div className="flex flex-col gap-space-xl">
+      <DeliverySettingsForm
+        settings={settings}
+        storeHref={`/loja/${actor.slug}`}
+        storeOpen={establishment.isOpen}
+        suspended={establishment.status !== "active"}
+      />
+      <StoreProfileForm storeName={establishment.name} slug={actor.slug} profile={profile} />
+    </div>
   );
 }

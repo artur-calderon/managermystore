@@ -5,10 +5,12 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet } from "@/components/waiter/options-sheet";
+import { deliveryFeeFor } from "@/lib/delivery-fee";
 import { itemTitle } from "@/lib/order-item-options";
-import { paymentMethodLabels, type PaymentMethod } from "@/lib/payment-methods";
+import type { PublicStoreProfile } from "@/lib/store-profile";
 import { hasChoices, type ProductConfig } from "@/lib/product-config";
 
+import { StoreHeader, type HeaderDelivery } from "./store-header";
 import { resolveCart, unitsOf, useCart, type ResolvedLine } from "./use-cart";
 
 export type StorefrontProduct = {
@@ -23,7 +25,7 @@ export type StorefrontProduct = {
 export type StorefrontCategory = { id: string; name: string; products: StorefrontProduct[] };
 
 type Store = { name: string; slug: string; acceptingOrders: boolean };
-type Delivery = { enabled: boolean; fee: number; paymentMethods: PaymentMethod[] };
+type Delivery = HeaderDelivery;
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -33,11 +35,13 @@ function formatMoney(value: number) {
 
 export function Storefront({
   store,
+  profile,
   delivery,
   categories,
   customer,
 }: {
   store: Store;
+  profile: PublicStoreProfile;
   delivery: Delivery;
   categories: StorefrontCategory[];
   customer: { firstName: string } | null;
@@ -96,7 +100,7 @@ export function Storefront({
       lines={lines}
       units={units}
       subtotal={subtotal}
-      fee={delivery.fee}
+      fee={deliveryFeeFor(delivery.fee, delivery.freeDeliveryFrom, subtotal)}
       canOrder={canOrder}
       onQuantity={setQuantity}
       onClear={clear}
@@ -105,83 +109,46 @@ export function Storefront({
 
   return (
     <div className="min-h-dvh bg-surface text-on-surface">
-      <header className="bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)]">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-margin-mobile pt-[calc(1rem+env(safe-area-inset-top))] pb-4 md:px-margin">
-          <div className="flex items-center gap-3">
-            <div className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary-container text-headline-sm font-bold text-on-primary-container">
-              {initials(store.name)}
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-headline-md text-on-surface">{store.name}</h1>
-              <span
-                className={`mt-0.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-label-micro ${
-                  store.acceptingOrders ? "bg-emerald-50 text-emerald-800" : "bg-surface-container-high text-on-surface-variant"
-                }`}
-              >
-                <span
-                  className={`size-1.5 rounded-full ${store.acceptingOrders ? "animate-pulse bg-emerald-600" : "bg-outline"}`}
-                />
-                {store.acceptingOrders ? "Aberto agora" : "Fechado agora"}
-              </span>
-            </div>
-            {showCart ? (
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                {customer ? (
-                  <Link
-                    href={`/loja/${store.slug}/pedidos`}
-                    aria-label="Meus pedidos"
-                    className="flex size-10 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container"
-                  >
-                    <Icon name="receipt_long" className="text-[22px]" />
-                  </Link>
-                ) : null}
+      <StoreHeader
+        store={store}
+        profile={profile}
+        delivery={delivery}
+        actions={
+          showCart ? (
+            <>
+              {customer ? (
                 <Link
-                  href={customer ? `/loja/${store.slug}/conta` : `/loja/${store.slug}/entrar`}
-                  className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-low px-3 text-body-compact font-medium text-on-surface hover:bg-surface-container"
+                  href={`/loja/${store.slug}/pedidos`}
+                  aria-label="Meus pedidos"
+                  className="flex size-10 items-center justify-center rounded-lg bg-surface-container-lowest/90 text-on-surface shadow-sm backdrop-blur hover:bg-surface-container-lowest"
                 >
-                  <Icon name="account_circle" className="text-[20px] text-primary" />
-                  <span className="max-w-24 truncate">{customer ? customer.firstName : "Entrar"}</span>
+                  <Icon name="receipt_long" className="text-[22px]" />
                 </Link>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-label-regular text-on-surface-variant">
-            {delivery.enabled ? (
-              <>
-                <span className="flex items-center gap-1">
-                  <Icon name="two_wheeler" className="text-[16px] text-primary" />
-                  {delivery.fee > 0 ? `Entrega ${formatMoney(delivery.fee)}` : "Entrega grátis"}
-                </span>
-                {delivery.paymentMethods.length > 0 ? (
-                  <span className="flex flex-wrap items-center gap-1">
-                    <Icon name="payments" className="text-[16px] text-primary" />
-                    {delivery.paymentMethods.map((method) => paymentMethodLabels[method]).join(" · ")}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <span className="flex items-center gap-1">
-                <Icon name="menu_book" className="text-[16px] text-primary" />
-                Cardápio para consulta — faça seu pedido no local
-              </span>
-            )}
-          </div>
-        </div>
-      </header>
+              ) : null}
+              <Link
+                href={customer ? `/loja/${store.slug}/conta` : `/loja/${store.slug}/entrar`}
+                className="flex h-10 items-center gap-1.5 rounded-lg bg-surface-container-lowest/90 px-3 text-body-compact font-medium text-on-surface shadow-sm backdrop-blur hover:bg-surface-container-lowest"
+              >
+                <Icon name="account_circle" className="text-[20px] text-primary" />
+                <span className="max-w-24 truncate">{customer ? customer.firstName : "Entrar"}</span>
+              </Link>
+            </>
+          ) : null
+        }
+      />
 
       {!store.acceptingOrders ? (
-        <div className="mx-auto max-w-6xl px-margin-mobile pt-3 md:px-margin">
-          <div role="status" className="flex items-start gap-2.5 rounded-xl bg-inverse-surface px-3.5 py-3 text-inverse-on-surface">
-            <Icon name="schedule" className="mt-0.5 text-[20px] text-inverse-primary" />
-            <div>
-              <p className="text-body-medium font-semibold">Fechado agora</p>
-              <p className="text-body-compact text-inverse-on-surface/80">
-                Você pode ver o cardápio, mas os pedidos estão pausados até a loja abrir.
-              </p>
-            </div>
-          </div>
-        </div>
+        <StoreNotice
+          icon="schedule"
+          title="Fechado agora"
+          text="Você pode ver o cardápio, mas os pedidos estão pausados até a loja abrir."
+        />
+      ) : !delivery.enabled ? (
+        <StoreNotice
+          icon="storefront"
+          title="Aberto, mas sem pedidos pelo cardápio"
+          text="Você pode ver o cardápio, mas no momento a loja não está aceitando pedidos online. Faça seu pedido no local."
+        />
       ) : null}
 
       <div className="sticky top-0 z-30 bg-surface/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
@@ -613,4 +580,18 @@ function EmptyState({ icon, text }: { icon: string; text: string }) {
 function initials(name: string) {
   const words = name.split(/\s+/).filter((word) => word.length > 2);
   return (words.slice(0, 2).map((word) => word[0]?.toUpperCase()).join("") || name.slice(0, 1)).toUpperCase();
+}
+
+function StoreNotice({ icon, title, text }: { icon: string; title: string; text: string }) {
+  return (
+    <div className="mx-auto max-w-6xl px-margin-mobile pt-3 md:px-margin">
+      <div role="status" className="flex items-start gap-2.5 rounded-xl bg-inverse-surface px-3.5 py-3 text-inverse-on-surface">
+        <Icon name={icon} className="mt-0.5 text-[20px] text-inverse-primary" />
+        <div>
+          <p className="text-body-medium font-semibold">{title}</p>
+          <p className="text-body-compact text-inverse-on-surface/80">{text}</p>
+        </div>
+      </div>
+    </div>
+  );
 }

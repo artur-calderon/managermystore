@@ -39,6 +39,7 @@ async function Checkout({ params }: PageProps<"/loja/[slug]/checkout">) {
         canOrder={store.acceptingOrders && delivery.enabled}
         closed={!store.acceptingOrders}
         fee={Number(delivery.fee)}
+        freeDeliveryFrom={delivery.freeDeliveryFrom === null ? null : Number(delivery.freeDeliveryFrom)}
         paymentMethods={delivery.paymentMethods}
         addresses={addresses.map((address) => ({
           id: address.id,

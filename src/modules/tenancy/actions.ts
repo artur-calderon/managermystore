@@ -155,7 +155,8 @@ export async function setStoreOpenAction(_state: ActionState, formData: FormData
     await setEstablishmentOpen(actor, open);
     revalidatePath("/painel", "layout");
     revalidatePath(`/loja/${actor.slug}`);
-    return { success: open ? "Loja aberta: o cardápio digital está recebendo pedidos." : "Loja fechada: o cardápio mostra o aviso de fechado." };
+    // Sem mensagem: o próprio cartão de loja aberta/fechada já muda de estado.
+    return null;
   } catch (error) {
     return actionError(error);
   }

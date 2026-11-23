@@ -11,12 +11,15 @@ import { fromCents, toCents } from "@/server/money";
 export type DeliverySettings = {
   enabled: boolean;
   fee: string;
+  /** Subtotal a partir do qual a entrega é grátis; nulo = sem entrega grátis. */
+  freeDeliveryFrom: string | null;
   paymentMethods: PaymentMethod[];
 };
 
 const defaults: DeliverySettings = {
   enabled: false,
   fee: "0.00",
+  freeDeliveryFrom: null,
   paymentMethods: ["cash", "pix", "credit_card", "debit_card"],
 };
 
@@ -35,13 +38,14 @@ export async function getDeliverySettings(establishmentId: string): Promise<Deli
   return {
     enabled: row.enabled,
     fee: row.fee,
+    freeDeliveryFrom: row.freeDeliveryFrom,
     paymentMethods: row.paymentMethods.filter(isPaymentMethod),
   };
 }
 
 export async function updateDeliverySettings(
   actor: Actor,
-  input: { enabled: boolean; fee: string; paymentMethods: string[] },
+  input: { enabled: boolean; fee: string; freeDeliveryFrom?: string; paymentMethods: string[] },
 ): Promise<DeliverySettings> {
   assertCan(actor.role, "delivery.manage");
 
@@ -55,17 +59,40 @@ export async function updateDeliverySettings(
     throw new AppError("invalid_fee", "Informe uma taxa de entrega válida.");
   }
 
+  let freeCents: number | null = null;
+  const freeFrom = input.freeDeliveryFrom?.trim() ?? "";
+  if (freeFrom) {
+    try {
+      freeCents = toCents(freeFrom.replace(",", "."));
+    } catch {
+      freeCents = Number.NaN;
+    }
+    if (!Number.isFinite(freeCents) || freeCents < 0) {
+      throw new AppError("invalid_free_delivery", "Informe um valor válido para a entrega grátis.");
+    }
+  }
+
   const methods = [...new Set(input.paymentMethods)].filter(isPaymentMethod);
   if (input.enabled && methods.length === 0) {
     throw new AppError("invalid_payment_methods", "Escolha ao menos uma forma de pagamento.");
   }
 
-  const values = { enabled: input.enabled, fee: fromCents(cents), paymentMethods: methods };
+  const values = {
+    enabled: input.enabled,
+    fee: fromCents(cents),
+    freeDeliveryFrom: freeCents === null ? null : fromCents(freeCents),
+    paymentMethods: methods,
+  };
   const [row] = await db
     .insert(deliverySettings)
     .values({ establishmentId: actor.establishmentId, ...values })
     .onConflictDoUpdate({ target: deliverySettings.establishmentId, set: values })
     .returning();
 
-  return { enabled: row.enabled, fee: row.fee, paymentMethods: row.paymentMethods.filter(isPaymentMethod) };
+  return {
+    enabled: row.enabled,
+    fee: row.fee,
+    freeDeliveryFrom: row.freeDeliveryFrom,
+    paymentMethods: row.paymentMethods.filter(isPaymentMethod),
+  };
 }

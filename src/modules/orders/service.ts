@@ -214,6 +214,7 @@ export async function createDeliveryOrder(
         deletedAt: establishments.deletedAt,
         deliveryEnabled: deliverySettings.enabled,
         fee: deliverySettings.fee,
+        freeDeliveryFrom: deliverySettings.freeDeliveryFrom,
         paymentMethods: deliverySettings.paymentMethods,
       })
       .from(establishments)
@@ -268,6 +269,18 @@ export async function createDeliveryOrder(
       const quantity = await addItem(tx, customer.establishmentId, order.id, item, "add");
       if (quantity > 99) {
         throw new AppError("invalid_quantity", "Quantidade máxima por item: 99.");
+      }
+    }
+
+    if (store.freeDeliveryFrom !== null && toCents(store.fee ?? "0") > 0) {
+      // Entrega grátis a partir de um subtotal: zera a taxa antes de calcular o total.
+      const items = await tx
+        .select({ quantity: orderItems.quantity, unitPrice: orderItems.unitPrice })
+        .from(orderItems)
+        .where(and(eq(orderItems.establishmentId, customer.establishmentId), eq(orderItems.orderId, order.id)));
+      const subtotal = items.reduce((sum, item) => sum + item.quantity * toCents(item.unitPrice), 0);
+      if (subtotal >= toCents(store.freeDeliveryFrom)) {
+        await tx.update(orders).set({ deliveryFee: "0" }).where(eq(orders.id, order.id));
       }
     }
 

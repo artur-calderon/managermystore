@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 
 import { Icon } from "@/components/ui/icon";
+import { deliveryFeeFor } from "@/lib/delivery-fee";
 import { itemTitle } from "@/lib/order-item-options";
 import { paymentMethodIcons, paymentMethodLabels, type PaymentMethod } from "@/lib/payment-methods";
 import { placeDeliveryOrderAction } from "@/modules/customers/actions";
@@ -22,6 +23,7 @@ export function CheckoutForm({
   canOrder,
   closed,
   fee,
+  freeDeliveryFrom,
   paymentMethods,
   addresses,
   products,
@@ -31,6 +33,7 @@ export function CheckoutForm({
   canOrder: boolean;
   closed: boolean;
   fee: number;
+  freeDeliveryFrom: number | null;
   paymentMethods: PaymentMethod[];
   addresses: Address[];
   products: CartProduct[];
@@ -49,7 +52,8 @@ export function CheckoutForm({
   const { lines, missing: unavailable } = resolveCart(cart, productsById);
   const hasProblem = lines.some((line) => line.problem);
   const subtotal = lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
-  const total = subtotal + fee;
+  const deliveryFee = deliveryFeeFor(fee, freeDeliveryFrom, subtotal);
+  const total = subtotal + deliveryFee;
 
   function submit() {
     setError(null);
@@ -240,7 +244,7 @@ export function CheckoutForm({
         </div>
         <div className="flex justify-between text-on-surface-variant">
           <span>Taxa de entrega</span>
-          <span className="text-on-surface">{fee > 0 ? money.format(fee) : "Grátis"}</span>
+          <span className="text-on-surface">{deliveryFee > 0 ? money.format(deliveryFee) : "Grátis"}</span>
         </div>
         <div className="mt-1 flex items-baseline justify-between border-t border-surface-container pt-2">
           <span className="text-label-micro font-semibold tracking-wider text-on-surface-variant uppercase">Total</span>

@@ -26,6 +26,13 @@ import {
 } from "@/modules/customers/service";
 import { getDeliverySettings, updateDeliverySettings } from "@/modules/delivery/service";
 import {
+  getStoreImage,
+  getStoreProfile,
+  removeStoreImage,
+  saveStoreImage,
+  updateStoreProfile,
+} from "@/modules/store-profile/service";
+import {
   advanceOrder,
   cancelOrder,
   closeOrder,
@@ -342,6 +349,96 @@ describe("estabelecimento e pedidos", () => {
     }
   });
 
+  it("zera a taxa de entrega quando o subtotal atinge a entrega grátis", async () => {
+    const store = await openStore("gratis");
+    const owner = actor(store, "owner");
+    await expect(
+      updateDeliverySettings(owner, { enabled: true, fee: "5", freeDeliveryFrom: "abc", paymentMethods: ["pix"] }),
+    ).rejects.toMatchObject({ code: "invalid_free_delivery" });
+    const saved = await updateDeliverySettings(owner, {
+      enabled: true,
+      fee: "5",
+      freeDeliveryFrom: "50,00",
+      paymentMethods: ["pix"],
+    });
+    expect(saved.freeDeliveryFrom).toBe("50.00");
+
+    const category = await createCategory(owner, "Lanches");
+    const product = await createProduct(owner, { categoryId: category.id, name: "X-Burger", price: "20", stockQuantity: 20 });
+    const customer = await registerCustomer(store.establishment.id, {
+      name: "Cliente Grátis",
+      email: uniqueEmail("gratis"),
+      phone: "11912340000",
+      password: "senha-cliente-1",
+    });
+    const address = await createAddress(customer, { street: "Rua A", number: "1", neighborhood: "Centro", city: "Aracaju" });
+
+    // 2 x R$ 20 = R$ 40, abaixo de R$ 50: paga a taxa.
+    const paid = await createDeliveryOrder(customer, {
+      addressId: address.id,
+      paymentMethod: "pix",
+      items: [{ productId: product.id, quantity: 2 }],
+    });
+    expect(paid.totalAmount).toBe("45.00");
+    // 3 x R$ 20 = R$ 60: entrega grátis.
+    const free = await createDeliveryOrder(customer, {
+      addressId: address.id,
+      paymentMethod: "pix",
+      items: [{ productId: product.id, quantity: 3 }],
+    });
+    expect(free.totalAmount).toBe("60.00");
+    expect((await getOrder(store.establishment.id, free.id)).deliveryFee).toBe("0.00");
+  });
+
+  it("salva o perfil público da loja e as imagens do cabeçalho", async () => {
+    const store = await openStore("perfil");
+    const owner = actor(store, "owner");
+    const hours = Array.from({ length: 7 }, (_, day) => ({ closed: day === 6, open: "18:00", close: "23:00" }));
+    const base = {
+      address: "Av. Principal, 333 - Centro",
+      whatsapp: "(79) 99830-8765",
+      instagram: "https://instagram.com/edwardburgers/",
+      deliveryTimeMin: "60",
+      deliveryTimeMax: "80",
+      deliveryAreas: "Centro\nFernando Collor\nCentro\n",
+      pickupEnabled: true,
+      pickupNote: "No local",
+      openingHours: hours,
+    };
+
+    await expect(updateStoreProfile(actor(store, "waiter"), base)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      updateStoreProfile(owner, { ...base, deliveryTimeMin: "90", deliveryTimeMax: "60" }),
+    ).rejects.toMatchObject({ code: "invalid_profile" });
+    await expect(
+      updateStoreProfile(owner, { ...base, openingHours: hours.map((day) => ({ ...day, open: "25:00" })) }),
+    ).rejects.toMatchObject({ code: "invalid_profile" });
+
+    await updateStoreProfile(owner, base);
+    expect(await getStoreProfile(store.establishment.id)).toMatchObject({
+      address: "Av. Principal, 333 - Centro",
+      whatsapp: "79998308765",
+      instagram: "edwardburgers",
+      deliveryTimeMin: 60,
+      deliveryTimeMax: 80,
+      deliveryAreas: ["Centro", "Fernando Collor"],
+      pickupEnabled: true,
+      images: { logo: null, cover: null },
+    });
+
+    // Só aceita imagem de verdade (pela assinatura do arquivo), não pelo tipo informado.
+    await expect(
+      saveStoreImage(owner, "logo", new File(["<svg/>"], "x.png", { type: "image/png" })),
+    ).rejects.toMatchObject({ code: "invalid_image" });
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    await saveStoreImage(owner, "logo", new File([png], "logo.png", { type: "image/png" }));
+    const image = await getStoreImage(store.establishment.id, "logo");
+    expect(image?.contentType).toBe("image/png");
+    expect((await getStoreProfile(store.establishment.id)).images.logo).toBe(image?.updatedAt.getTime());
+    await removeStoreImage(owner, "logo");
+    expect(await getStoreImage(store.establishment.id, "logo")).toBeNull();
+  });
+
   it("configura o delivery e segue o fluxo com saída para entrega", async () => {
     const store = await openStore("entrega");
     const owner = actor(store, "owner");
@@ -362,7 +459,7 @@ describe("estabelecimento e pedidos", () => {
       fee: "7,50",
       paymentMethods: ["pix", "cash", "bitcoin"],
     });
-    expect(saved).toEqual({ enabled: true, fee: "7.50", paymentMethods: ["pix", "cash"] });
+    expect(saved).toEqual({ enabled: true, fee: "7.50", freeDeliveryFrom: null, paymentMethods: ["pix", "cash"] });
 
     const category = await createCategory(owner, "Espetos");
     const product = await createProduct(owner, { categoryId: category.id, name: "Picanha", price: "20", stockQuantity: 20 });

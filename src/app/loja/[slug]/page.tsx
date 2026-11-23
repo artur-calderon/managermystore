@@ -8,6 +8,7 @@ import { emptyConfig } from "@/lib/product-config";
 import { listCategories, listProducts } from "@/modules/catalog/service";
 import { loadProductConfigs } from "@/modules/catalog/variations";
 import { getDeliverySettings } from "@/modules/delivery/service";
+import { getStoreProfile } from "@/modules/store-profile/service";
 import { getStoreAndCustomer } from "@/server/customer-session";
 
 export default function StorePage({ params }: { params: Promise<{ slug: string }> }) {
@@ -32,6 +33,7 @@ async function Store({ params }: { params: Promise<{ slug: string }> }) {
     listProducts(store.id, true),
     getDeliverySettings(store.id),
   ]);
+  const profile = await getStoreProfile(store.id);
   const configs = await loadProductConfigs(
     db,
     products.map((product) => product.id),
@@ -57,9 +59,11 @@ async function Store({ params }: { params: Promise<{ slug: string }> }) {
   return (
     <Storefront
       store={{ name: store.name, slug: store.slug, acceptingOrders: store.acceptingOrders }}
+      profile={profile}
       delivery={{
         enabled: delivery.enabled,
         fee: Number(delivery.fee),
+        freeDeliveryFrom: delivery.freeDeliveryFrom === null ? null : Number(delivery.freeDeliveryFrom),
         paymentMethods: delivery.paymentMethods,
       }}
       categories={groups}

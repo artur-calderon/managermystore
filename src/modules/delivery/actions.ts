@@ -16,6 +16,7 @@ export async function updateDeliverySettingsAction(
     const settings = await updateDeliverySettings(actor, {
       enabled: formData.get("enabled") === "on",
       fee: String(formData.get("fee") ?? "0"),
+      freeDeliveryFrom: String(formData.get("freeDeliveryFrom") ?? ""),
       paymentMethods: formData.getAll("paymentMethods").map(String),
     });
     revalidatePath("/painel/delivery");

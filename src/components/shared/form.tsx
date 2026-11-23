@@ -1,9 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { Fragment, useActionState, useEffect, useRef } from "react";
 import { useFormStatus } from "react-dom";
 
 import type { ActionState } from "@/server/action";
+
+type SubmitState = (NonNullable<ActionState> & { submissions: number }) | null;
 
 export function BoundForm({
   action,
@@ -11,6 +13,7 @@ export function BoundForm({
   className = "grid gap-3",
   onSuccess,
   id,
+  keepValues = false,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   children: React.ReactNode;
@@ -19,8 +22,20 @@ export function BoundForm({
   onSuccess?: () => void;
   /** Permite enviar o formulário por um botão fora dele (ex.: num alerta de confirmação). */
   id?: string;
+  /**
+   * Para formulários de configuração com campos controlados (checkbox, toggles): o React reseta o
+   * formulário depois de cada envio, e o reset devolve checkboxes ao estado do carregamento da página,
+   * divergindo do estado do componente. Com esta opção os campos são recriados a partir do estado.
+   */
+  keepValues?: boolean;
 }) {
-  const [state, formAction] = useActionState(action, null);
+  const [state, formAction] = useActionState(
+    async (previous: SubmitState, formData: FormData): Promise<SubmitState> => ({
+      ...(await action(previous, formData)),
+      submissions: (previous?.submissions ?? 0) + 1,
+    }),
+    null,
+  );
   const onSuccessRef = useRef(onSuccess);
 
   useEffect(() => {
@@ -33,7 +48,7 @@ export function BoundForm({
 
   return (
     <form id={id} action={formAction} className={className}>
-      {children}
+      <Fragment key={keepValues ? (state?.submissions ?? 0) : 0}>{children}</Fragment>
       {state?.error ? <p className="text-body-compact text-error" role="alert">{state.error}</p> : null}
       {state?.success ? <p className="text-body-compact text-emerald-800">{state.success}</p> : null}
     </form>
