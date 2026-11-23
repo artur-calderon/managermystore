@@ -20,6 +20,8 @@ import { fromCents, toCents } from "@/server/money";
 import { transaction } from "@/server/transaction";
 
 import { recordSale } from "@/modules/cash/service";
+import { canCloseFrom } from "@/lib/order-closing";
+import { isPaymentMethod } from "@/lib/payment-methods";
 
 const kitchenTransitions: Partial<Record<OrderStatus, OrderStatus>> = {
   pending: "preparing",
@@ -426,21 +428,30 @@ export async function cancelOrder(actor: Actor, orderId: string) {
   });
 }
 
-export async function closeOrder(actor: Actor, orderId: string) {
+/**
+ * Fecha a conta: grava o pedido como fechado e lança o valor como entrada no caixa, na mesma transação.
+ * Salão e catálogo fecham em qualquer status em andamento (o cliente pode pagar antes de a cozinha marcar
+ * pronto); delivery fecha depois de sair para entrega. Sem forma de pagamento informada, usa a do pedido.
+ */
+export async function closeOrder(actor: Actor, orderId: string, paymentMethod?: PaymentMethod) {
   assertCan(actor.role, "orders.close");
 
   return transaction(async (tx) => {
     const order = await lockOrder(tx, actor.establishmentId, orderId);
 
-    // Delivery fecha depois de sair para entrega; os demais canais fecham a partir de "pronto".
-    const closableFrom: OrderStatus = order.channel === "delivery" ? "out_for_delivery" : "ready";
-    if (order.status !== closableFrom) {
+    if (!canCloseFrom(order)) {
       throw new AppError(
         "invalid_transition",
         order.channel === "delivery"
           ? "Pedidos de delivery só podem ser fechados depois de saírem para entrega."
-          : "Somente pedidos prontos podem ser fechados.",
+          : "Este pedido já foi fechado ou cancelado.",
       );
+    }
+
+    const method =
+      paymentMethod ?? (order.paymentMethod && isPaymentMethod(order.paymentMethod) ? order.paymentMethod : null);
+    if (!method) {
+      throw new AppError("payment_method_required", "Escolha a forma de pagamento.");
     }
 
     const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
@@ -450,7 +461,7 @@ export async function closeOrder(actor: Actor, orderId: string) {
 
     const [updated] = await tx
       .update(orders)
-      .set({ status: "closed", totalAmount, closedAt: new Date() })
+      .set({ status: "closed", totalAmount, paymentMethod: method, closedAt: new Date() })
       .where(eq(orders.id, order.id))
       .returning();
 
@@ -459,18 +470,17 @@ export async function closeOrder(actor: Actor, orderId: string) {
       orderId: order.id,
       amount: totalAmount,
       userId: actor.userId,
+      paymentMethod: method,
     });
 
     return updated;
   });
 }
 
-/** Pedidos prontos para fechar no caixa: "pronto" (salão/balcão) ou "saiu para entrega" (delivery). */
+/** Contas que o caixa pode fechar: comandas em andamento (salão/catálogo) e delivery que já saiu. */
 export async function listClosableOrders(establishmentId: string) {
-  const rows = await listOrders(establishmentId, ["ready", "out_for_delivery"]);
-  return rows.filter((order) =>
-    order.channel === "delivery" ? order.status === "out_for_delivery" : order.status === "ready",
-  );
+  const rows = await listOrders(establishmentId, [...activeOrderStatuses]);
+  return rows.filter(canCloseFrom);
 }
 
 export async function listActiveOrders(establishmentId: string) {
@@ -620,6 +630,7 @@ async function addItem(tx: Tx, establishmentId: string, orderId: string, item: I
   const values = {
     quantity,
     unitPrice: resolved.unitPrice,
+    unitCost: product.costPrice,
     productName: product.name,
     variantId: resolved.variantId,
     variantName: resolved.variantName,

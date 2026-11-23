@@ -264,7 +264,7 @@ async function Dashboard() {
                 Fuso horário
                 <input className={fieldClassName} name="timezone" defaultValue={actor.timezone} />
               </label>
-              <SubmitButton>Salvar</SubmitButton>
+              <SubmitButton pendingLabel="Salvando…">Salvar</SubmitButton>
             </BoundForm>
           </div>
         </Panel>

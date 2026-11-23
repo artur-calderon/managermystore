@@ -32,7 +32,7 @@ describe("segurança", () => {
     expect(canAccessPage("cashier", "/painel/produtos")).toBe(false);
     expect(canAccessPage("cashier", "/painel/mesas/cadastro")).toBe(false);
     expect(canAccessPage("cashier", "/painel/caixa")).toBe(true);
-    expect(canAccessPage("kitchen", "/painel/cozinha")).toBe(true);
+    expect(canAccessPage("kitchen", "/painel/pedidos")).toBe(true);
     expect(canAccessPage("kitchen", "/painel/produtos")).toBe(true);
     // Garçom continua restrito ao modo garçom e à lista de pedidos.
     expect(canAccessPage("waiter", "/garcom")).toBe(true);

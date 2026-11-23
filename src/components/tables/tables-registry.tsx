@@ -329,7 +329,7 @@ export function TablesRegistry({
               >
                 Cancelar
               </button>
-              <SubmitButton>Salvar ambiente</SubmitButton>
+              <SubmitButton pendingLabel="Salvando…">Salvar ambiente</SubmitButton>
             </div>
           </BoundForm>
         </FormModal>
@@ -471,7 +471,9 @@ export function TablesRegistry({
                 >
                   Cancelar
                 </button>
-                <SubmitButton>{editing ? "Atualizar mesa" : "Salvar mesa"}</SubmitButton>
+                <SubmitButton pendingLabel={editing ? "Atualizando…" : "Salvando…"}>
+              {editing ? "Atualizar mesa" : "Salvar mesa"}
+            </SubmitButton>
               </div>
             </BoundForm>
           )}

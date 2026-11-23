@@ -15,7 +15,7 @@ import {
 import { describeItemOptions, itemDetail, itemTitle } from "@/lib/order-item-options";
 import { saveProductConfig } from "@/modules/catalog/variations-admin";
 import { createCategory, createProduct, updateProduct } from "@/modules/catalog/service";
-import { addCashMovement } from "@/modules/cash/service";
+import { addCashMovement, listCashMovements } from "@/modules/cash/service";
 import {
   authenticateCustomer,
   createAddress,
@@ -38,7 +38,12 @@ import {
   removeOrderItem,
   upsertOrderItem,
 } from "@/modules/orders/service";
-import { getReport } from "@/modules/reports/service";
+import {
+  getCashFlowReport,
+  getCostReport,
+  getProductSalesReport,
+  getReport,
+} from "@/modules/reports/service";
 import { createTable } from "@/modules/tables/service";
 import {
   addMember,
@@ -135,6 +140,7 @@ describe("estabelecimento e pedidos", () => {
       categoryId: category.id,
       name: "Suco",
       price: "8.00",
+      costPrice: "3.00",
       stockQuantity: 10,
     });
     const table = await createTable(owner, "Balcão");
@@ -183,9 +189,9 @@ describe("estabelecimento e pedidos", () => {
     });
     await expect(db.delete(diningTables).where(eq(diningTables.id, table.id))).rejects.toThrow();
 
-    const closed = await closeOrder(cashier, waiterOrder.id);
+    const closed = await closeOrder(cashier, waiterOrder.id, "cash");
     expect(closed.totalAmount).toBe("30.00");
-    await expect(closeOrder(cashier, waiterOrder.id)).rejects.toMatchObject({
+    await expect(closeOrder(cashier, waiterOrder.id, "cash")).rejects.toMatchObject({
       code: "invalid_transition",
     });
     await expect(cancelOrder(cashier, waiterOrder.id)).rejects.toMatchObject({ code: "final_order" });
@@ -203,8 +209,8 @@ describe("estabelecimento e pedidos", () => {
     await advanceOrder(kitchen, catalog.id);
     await advanceOrder(kitchen, catalog.id);
     const [firstClose, secondClose] = await Promise.allSettled([
-      closeOrder(cashier, catalog.id),
-      closeOrder(owner, catalog.id),
+      closeOrder(cashier, catalog.id, "pix"),
+      closeOrder(owner, catalog.id, "pix"),
     ]);
     const fulfilled = [firstClose, secondClose].filter((result) => result.status === "fulfilled");
     expect(fulfilled).toHaveLength(1);
@@ -225,6 +231,18 @@ describe("estabelecimento e pedidos", () => {
     expect(report.balance).toBe("36.00");
     expect(report.topProducts[0]?.productName).toBe("Suco");
 
+    // O custo fica gravado na venda: mudar o custo do produto depois não altera o relatório.
+    await updateProduct(owner, product.id, { costPrice: "5.00" });
+    const costs = await getCostReport(owner, today, today);
+    expect(costs.rows[0]).toMatchObject({ productName: "Suco", quantity: 4, totalCostCents: 1200, unitCostCents: 300 });
+    expect(costs.totals).toMatchObject({ costCents: 1200, revenueCents: 4000, grossProfitCents: 2800, missingCostQuantity: 0 });
+    const ranking = await getProductSalesReport(owner, today, today);
+    expect(ranking.rows[0]).toMatchObject({ productName: "Suco", quantity: 4, revenueCents: 4000, share: 1 });
+    const cash = await getCashFlowReport(owner, today, today);
+    expect(cash.totals).toMatchObject({ salesCents: 4000, salesCount: 2, outflowCents: 400, balanceCents: 3600 });
+    expect(cash.movements).toHaveLength(3);
+    await expect(getCostReport(waiter, today, today)).rejects.toMatchObject({ code: "forbidden" });
+
     const empty = await getReport(owner, "2000-01-01", "2000-01-01");
     expect(empty.orderCount).toBe(0);
     expect(zonedStart("2026-01-15", "America/Sao_Paulo").toISOString()).toBe("2026-01-15T03:00:00.000Z");
@@ -233,6 +251,45 @@ describe("estabelecimento e pedidos", () => {
     const history = await getMembers(owner);
     expect(history.find((member) => member.id === waiterMember.id)?.deletedAt).toBeTruthy();
     expect((await getOrder(store.establishment.id, waiterOrder.id)).id).toBe(waiterOrder.id);
+  });
+
+  it("fecha as comandas da mesa com a forma de pagamento e lança no caixa", async () => {
+    const store = await openStore("caixa");
+    const owner = actor(store, "owner");
+    const category = await createCategory(owner, "Bebidas");
+    const coca = await createProduct(owner, { categoryId: category.id, name: "Coca lata", price: "6.00", stockQuantity: 50 });
+    const table = await createTable(owner, "Mesa 7");
+
+    const first = await createWaiterOrder(owner, { tableId: table.id, items: [{ productId: coca.id, quantity: 2 }] });
+    const second = await createWaiterOrder(owner, { tableId: table.id, items: [{ productId: coca.id, quantity: 3 }] });
+    const dropped = await createWaiterOrder(owner, { tableId: table.id, items: [{ productId: coca.id, quantity: 1 }] });
+
+    // Sem forma de pagamento não fecha e não lança nada.
+    await expect(closeOrder(owner, first.id)).rejects.toMatchObject({ code: "payment_method_required" });
+    expect(await listCashMovements(owner)).toHaveLength(0);
+
+    // Comanda do salão fecha mesmo sem passar pela cozinha.
+    expect((await closeOrder(owner, first.id, "cash")).paymentMethod).toBe("cash");
+    await advanceOrder(owner, second.id);
+    await closeOrder(owner, second.id, "pix");
+    await cancelOrder(owner, dropped.id);
+
+    const movements = await listCashMovements(owner);
+    expect(movements).toHaveLength(2);
+    expect(movements.every((movement) => movement.type === "in" && movement.tableName === "Mesa 7")).toBe(true);
+    expect(
+      movements.map((movement) => `${movement.paymentMethod}:${movement.amount}`).sort(),
+    ).toEqual(["cash:12.00", "pix:18.00"]);
+    expect(new Set(movements.map((movement) => movement.orderId))).toEqual(new Set([first.id, second.id]));
+
+    // Filtro por dia: hoje traz as duas, um dia antigo não traz nada.
+    const now = new Date();
+    expect(await listCashMovements(owner, { start: new Date(now.getTime() - 60_000), end: new Date(now.getTime() + 60_000) })).toHaveLength(2);
+    expect(await listCashMovements(owner, { start: new Date("2000-01-01"), end: new Date("2000-01-02") })).toHaveLength(0);
+
+    // Fechar de novo não duplica a entrada.
+    await expect(closeOrder(owner, first.id, "cash")).rejects.toMatchObject({ code: "invalid_transition" });
+    expect(await listCashMovements(owner)).toHaveLength(2);
   });
 
   it("configura o delivery e segue o fluxo com saída para entrega", async () => {
@@ -342,7 +399,7 @@ describe("estabelecimento e pedidos", () => {
     await advanceOrder(owner, local.id);
     await advanceOrder(owner, local.id);
     await expect(dispatchOrder(owner, local.id)).rejects.toMatchObject({ code: "invalid_transition" });
-    expect((await closeOrder(owner, local.id)).status).toBe("closed");
+    expect((await closeOrder(owner, local.id, "credit_card")).status).toBe("closed");
 
     // Delivery com variação, opções e observação por item (como o checkout envia).
     const espeto = await createProduct(owner, { categoryId: category.id, name: "Espeto", price: "12", stockQuantity: 4 });

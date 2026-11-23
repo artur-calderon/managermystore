@@ -374,7 +374,9 @@ export function MembersRegistry({
               >
                 Cancelar
               </button>
-              <SubmitButton>{readmitting ? "Readmitir" : "Adicionar funcionário"}</SubmitButton>
+              <SubmitButton pendingLabel={readmitting ? "Readmitindo…" : "Adicionando…"}>
+              {readmitting ? "Readmitir" : "Adicionar funcionário"}
+            </SubmitButton>
             </div>
           </BoundForm>
         </FormModal>

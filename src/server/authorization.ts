@@ -75,7 +75,6 @@ const restrictedPages: Partial<Record<Role, readonly string[]>> = {
 const pageRequirements: Record<string, readonly Action[]> = {
   "/garcom": ["orders.create"],
   "/painel/pedidos": ["orders.view"],
-  "/painel/cozinha": ["orders.kitchen"],
   "/painel/mesas": ["tables.view", "tables.manage"],
   "/painel/mesas/cadastro": ["tables.manage"],
   "/painel/produtos": ["catalog.view", "catalog.manage"],

@@ -28,7 +28,7 @@ async function Categories() {
       <h1 className="text-2xl font-semibold">Categorias</h1>
       <BoundForm action={createCategoryAction}>
         <input className={fieldClassName} name="name" placeholder="Nome" required />
-        <SubmitButton>Criar</SubmitButton>
+        <SubmitButton pendingLabel="Criando…">Criar</SubmitButton>
       </BoundForm>
       <ul className="grid gap-3">
         {categories.map((category) => (
@@ -36,12 +36,12 @@ async function Categories() {
             <BoundForm action={updateCategoryAction}>
               <input type="hidden" name="categoryId" value={category.id} />
               <input className={fieldClassName} name="name" defaultValue={category.name} />
-              <SubmitButton>Salvar</SubmitButton>
+              <SubmitButton pendingLabel="Salvando…">Salvar</SubmitButton>
             </BoundForm>
             {!category.deletedAt ? (
               <BoundForm action={deactivateCategoryAction}>
                 <input type="hidden" name="categoryId" value={category.id} />
-                <SubmitButton>Desativar</SubmitButton>
+                <SubmitButton pendingLabel="Desativando…">Desativar</SubmitButton>
               </BoundForm>
             ) : (
               <p>Desativada</p>

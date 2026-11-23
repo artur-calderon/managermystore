@@ -1,7 +1,15 @@
-import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
-import { cashMovements, orderItems, orders } from "@/lib/db/schema";
+import {
+  cashMovements,
+  categories,
+  diningTables,
+  orderItems,
+  orders,
+  products,
+  users,
+} from "@/lib/db/schema";
 import { getEstablishmentForActor, type Actor } from "@/modules/tenancy/service";
 import { assertCan } from "@/server/authorization";
 import { fromCents, toCents } from "@/server/money";
@@ -120,4 +128,216 @@ export async function getSalesByChannel(actor: Actor, from: string, to: string) 
       ),
     )
     .groupBy(orders.channel);
+}
+
+type Period = { start: Date; end: Date; timezone: string };
+
+async function resolvePeriod(actor: Actor, from: string, to: string): Promise<Period> {
+  assertCan(actor.role, "reports.view");
+  const establishment = await getEstablishmentForActor(actor);
+  return {
+    start: zonedStart(from, establishment.timezone),
+    end: zonedEnd(to, establishment.timezone),
+    timezone: establishment.timezone,
+  };
+}
+
+function soldItemsInPeriod(actor: Actor, period: Period) {
+  return and(
+    eq(orderItems.establishmentId, actor.establishmentId),
+    eq(orders.status, "closed"),
+    gte(orders.closedAt, period.start),
+    lte(orders.closedAt, period.end),
+  );
+}
+
+/**
+ * Itens vendidos (pedidos fechados) no período, agrupados por produto.
+ * Inclui custo: usa o custo gravado no item no momento da venda; se não houver, o custo atual do produto.
+ */
+async function soldProducts(actor: Actor, period: Period) {
+  const unitCost = sql`coalesce(${orderItems.unitCost}, ${products.costPrice})`;
+
+  const rows = await db
+    .select({
+      productId: orderItems.productId,
+      productName: sql<string>`max(${products.name})`,
+      categoryName: sql<string | null>`max(${categories.name})`,
+      quantity: sql<number>`sum(${orderItems.quantity})::int`,
+      orderCount: sql<number>`count(distinct ${orderItems.orderId})::int`,
+      revenue: sql<string>`sum(${orderItems.quantity} * ${orderItems.unitPrice})::text`,
+      costedQuantity: sql<number>`coalesce(sum(${orderItems.quantity}) filter (where ${unitCost} is not null), 0)::int`,
+      totalCost: sql<string>`coalesce(sum(${orderItems.quantity} * ${unitCost}), 0)::text`,
+      currentCost: sql<string | null>`max(${products.costPrice})::text`,
+    })
+    .from(orderItems)
+    .innerJoin(
+      orders,
+      and(eq(orders.id, orderItems.orderId), eq(orders.establishmentId, orderItems.establishmentId)),
+    )
+    .innerJoin(
+      products,
+      and(eq(products.id, orderItems.productId), eq(products.establishmentId, orderItems.establishmentId)),
+    )
+    .leftJoin(
+      categories,
+      and(eq(categories.id, products.categoryId), eq(categories.establishmentId, products.establishmentId)),
+    )
+    .where(soldItemsInPeriod(actor, period))
+    .groupBy(orderItems.productId)
+    .orderBy(sql`sum(${orderItems.quantity}) desc`, sql`max(${products.name})`);
+
+  return rows.map((row) => {
+    const revenue = toCents(row.revenue);
+    const totalCost = toCents(row.totalCost);
+    const costed = row.costedQuantity;
+    return {
+      ...row,
+      revenueCents: revenue,
+      totalCostCents: totalCost,
+      // Custo médio por unidade entre as unidades que têm custo.
+      unitCostCents: costed > 0 ? Math.round(totalCost / costed) : null,
+      missingCost: row.quantity - costed,
+    };
+  });
+}
+
+export type ProductSalesRow = Awaited<ReturnType<typeof soldProducts>>[number];
+
+export async function getProductSalesReport(actor: Actor, from: string, to: string) {
+  const period = await resolvePeriod(actor, from, to);
+  const rows = await soldProducts(actor, period);
+
+  const quantity = rows.reduce((sum, row) => sum + row.quantity, 0);
+  const revenue = rows.reduce((sum, row) => sum + row.revenueCents, 0);
+
+  return {
+    rows: rows.map((row) => ({
+      ...row,
+      share: quantity === 0 ? 0 : row.quantity / quantity,
+    })),
+    totals: { quantity, revenueCents: revenue, productCount: rows.length },
+  };
+}
+
+export async function getCostReport(actor: Actor, from: string, to: string) {
+  const period = await resolvePeriod(actor, from, to);
+  const rows = await soldProducts(actor, period);
+
+  let revenue = 0;
+  let costedRevenue = 0;
+  let cost = 0;
+  let quantity = 0;
+  let missing = 0;
+  for (const row of rows) {
+    revenue += row.revenueCents;
+    cost += row.totalCostCents;
+    quantity += row.quantity;
+    missing += row.missingCost;
+    // Receita só das unidades com custo, para a margem não ficar inflada por produtos sem custo.
+    if (row.quantity > 0) {
+      costedRevenue += Math.round((row.revenueCents * (row.quantity - row.missingCost)) / row.quantity);
+    }
+  }
+
+  return {
+    rows: [...rows].sort((a, b) => b.totalCostCents - a.totalCostCents || b.quantity - a.quantity),
+    totals: {
+      quantity,
+      revenueCents: revenue,
+      costCents: cost,
+      grossProfitCents: costedRevenue - cost,
+      marginRate: costedRevenue === 0 ? null : (costedRevenue - cost) / costedRevenue,
+      missingCostQuantity: missing,
+      missingCostProducts: rows.filter((row) => row.missingCost > 0).length,
+    },
+  };
+}
+
+export async function getCashFlowReport(actor: Actor, from: string, to: string) {
+  const period = await resolvePeriod(actor, from, to);
+
+  const movements = await db
+    .select({
+      id: cashMovements.id,
+      type: cashMovements.type,
+      amount: cashMovements.amount,
+      description: cashMovements.description,
+      paymentMethod: cashMovements.paymentMethod,
+      occurredAt: cashMovements.occurredAt,
+      orderId: cashMovements.orderId,
+      channel: orders.channel,
+      customerName: orders.customerName,
+      tableName: diningTables.name,
+      createdBy: users.name,
+    })
+    .from(cashMovements)
+    .leftJoin(
+      orders,
+      and(eq(orders.id, cashMovements.orderId), eq(orders.establishmentId, cashMovements.establishmentId)),
+    )
+    .leftJoin(
+      diningTables,
+      and(eq(diningTables.id, orders.tableId), eq(diningTables.establishmentId, orders.establishmentId)),
+    )
+    .leftJoin(users, eq(users.id, cashMovements.createdByUserId))
+    .where(
+      and(
+        eq(cashMovements.establishmentId, actor.establishmentId),
+        gte(cashMovements.occurredAt, period.start),
+        lte(cashMovements.occurredAt, period.end),
+      ),
+    )
+    .orderBy(desc(cashMovements.occurredAt));
+
+  const dayKey = new Intl.DateTimeFormat("en-CA", {
+    timeZone: period.timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+
+  let sales = 0;
+  let salesCount = 0;
+  let otherIn = 0;
+  let otherInCount = 0;
+  let outflow = 0;
+  let outflowCount = 0;
+  const days = new Map<string, { date: string; inflowCents: number; outflowCents: number }>();
+
+  for (const movement of movements) {
+    const cents = toCents(movement.amount);
+    const date = dayKey.format(movement.occurredAt);
+    const day = days.get(date) ?? { date, inflowCents: 0, outflowCents: 0 };
+    if (movement.type === "in") {
+      day.inflowCents += cents;
+      if (movement.orderId) {
+        sales += cents;
+        salesCount += 1;
+      } else {
+        otherIn += cents;
+        otherInCount += 1;
+      }
+    } else {
+      day.outflowCents += cents;
+      outflow += cents;
+      outflowCount += 1;
+    }
+    days.set(date, day);
+  }
+
+  return {
+    movements,
+    days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date)),
+    totals: {
+      inflowCents: sales + otherIn,
+      salesCents: sales,
+      salesCount,
+      otherInCents: otherIn,
+      otherInCount,
+      outflowCents: outflow,
+      outflowCount,
+      balanceCents: sales + otherIn - outflow,
+    },
+  };
 }

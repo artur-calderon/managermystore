@@ -174,7 +174,7 @@ export function DeliverySettingsForm({
           ) : null}
 
           <div className="flex justify-end">
-            <SubmitButton>Salvar configuração</SubmitButton>
+            <SubmitButton pendingLabel="Salvando…">Salvar configuração</SubmitButton>
           </div>
         </BoundForm>
 

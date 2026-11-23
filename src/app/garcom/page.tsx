@@ -98,6 +98,7 @@ async function Waiter() {
       timeZone={actor.timezone}
       canViewOrders={can(actor.role, "orders.view")}
       panelHref={actor.role === "waiter" ? "/painel/pedidos" : "/painel"}
+      showBackToPanel={actor.role !== "waiter"}
     />
   );
 }

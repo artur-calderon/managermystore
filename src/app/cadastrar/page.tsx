@@ -24,7 +24,7 @@ export default function RegisterPage() {
           Nome do estabelecimento
           <input className={fieldClassName} name="establishmentName" required />
         </label>
-        <SubmitButton>Criar</SubmitButton>
+        <SubmitButton pendingLabel="Criando…">Criar</SubmitButton>
       </BoundForm>
       <Link href="/entrar" className="text-body-compact text-primary">
         Já tenho conta

@@ -1,13 +1,15 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 
 import { db, type Tx } from "@/lib/db";
 import { cashMovements, diningTables, orders } from "@/lib/db/schema";
+import type { PaymentMethod } from "@/lib/payment-methods";
 import type { Actor } from "@/modules/tenancy/service";
 import { assertCan } from "@/server/authorization";
 import { AppError } from "@/server/errors";
 import { fromCents, toCents } from "@/server/money";
 
-export async function listCashMovements(actor: Actor) {
+/** Lançamentos do caixa; com `period`, só os desse intervalo. */
+export async function listCashMovements(actor: Actor, period?: { start: Date; end: Date }) {
   assertCan(actor.role, "cash.manage");
 
   return db
@@ -16,6 +18,7 @@ export async function listCashMovements(actor: Actor) {
       type: cashMovements.type,
       amount: cashMovements.amount,
       description: cashMovements.description,
+      paymentMethod: cashMovements.paymentMethod,
       occurredAt: cashMovements.occurredAt,
       orderId: cashMovements.orderId,
       tableName: diningTables.name,
@@ -31,7 +34,13 @@ export async function listCashMovements(actor: Actor) {
       diningTables,
       and(eq(diningTables.id, orders.tableId), eq(diningTables.establishmentId, orders.establishmentId)),
     )
-    .where(eq(cashMovements.establishmentId, actor.establishmentId))
+    .where(
+      and(
+        eq(cashMovements.establishmentId, actor.establishmentId),
+        period ? gte(cashMovements.occurredAt, period.start) : undefined,
+        period ? lte(cashMovements.occurredAt, period.end) : undefined,
+      ),
+    )
     .orderBy(desc(cashMovements.occurredAt));
 }
 
@@ -62,7 +71,7 @@ export async function addCashMovement(
 
 export async function recordSale(
   tx: Tx,
-  input: { establishmentId: string; orderId: string; amount: string; userId: string },
+  input: { establishmentId: string; orderId: string; amount: string; userId: string; paymentMethod: PaymentMethod },
 ) {
   const [movement] = await tx
     .insert(cashMovements)
@@ -72,6 +81,7 @@ export async function recordSale(
       type: "in",
       amount: input.amount,
       description: "Fechamento de pedido",
+      paymentMethod: input.paymentMethod,
       createdByUserId: input.userId,
     })
     .returning();

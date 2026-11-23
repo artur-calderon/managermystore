@@ -408,7 +408,7 @@ export function ProductsRegistry({
                 >
                   Cancelar
                 </button>
-                <SubmitButton>Salvar categoria</SubmitButton>
+                <SubmitButton pendingLabel="Salvando…">Salvar categoria</SubmitButton>
               </div>
             </div>
           </BoundForm>
@@ -590,7 +590,9 @@ export function ProductsRegistry({
                 >
                   Cancelar
                 </button>
-                <SubmitButton>{editing ? "Atualizar produto" : "Salvar produto"}</SubmitButton>
+                <SubmitButton pendingLabel={editing ? "Atualizando…" : "Salvando…"}>
+              {editing ? "Atualizar produto" : "Salvar produto"}
+            </SubmitButton>
               </div>
             </BoundForm>
           )}

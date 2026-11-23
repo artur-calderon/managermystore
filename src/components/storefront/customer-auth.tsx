@@ -59,7 +59,7 @@ export function CustomerAuth({ slug, next, checkout }: { slug: string; next: str
             <input name="password" type="password" autoComplete="current-password" required className={inputClass} />
           </Field>
           {error ? <ErrorMessage text={error} /> : null}
-          <Submit label="Entrar" />
+          <Submit label="Entrar" pendingLabel="Entrando…" />
         </form>
       ) : (
         <form action={registerAction} className="flex flex-col gap-space-md rounded-xl bg-surface-container-lowest p-space-lg shadow-sm">
@@ -93,7 +93,7 @@ export function CustomerAuth({ slug, next, checkout }: { slug: string; next: str
             />
           </Field>
           {error ? <ErrorMessage text={error} /> : null}
-          <Submit label="Criar conta" />
+          <Submit label="Criar conta" pendingLabel="Criando conta…" />
           <p className="text-center text-label-regular text-on-surface-variant">
             Seus dados são usados só por esta loja para entregar seus pedidos.
           </p>
@@ -122,7 +122,7 @@ function ErrorMessage({ text }: { text: string }) {
   );
 }
 
-function Submit({ label }: { label: string }) {
+function Submit({ label, pendingLabel }: { label: string; pendingLabel: string }) {
   const { pending } = useFormStatus();
   return (
     <button
@@ -130,7 +130,7 @@ function Submit({ label }: { label: string }) {
       disabled={pending}
       className="flex h-12 items-center justify-center rounded-xl bg-primary text-headline-sm text-on-primary shadow-sm transition-colors hover:bg-primary-container disabled:opacity-60"
     >
-      {pending ? "Aguarde…" : label}
+      {pending ? pendingLabel : label}
     </button>
   );
 }

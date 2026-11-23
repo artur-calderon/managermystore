@@ -71,6 +71,20 @@
       "when": 1794880800000,
       "tag": "0009_auth_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1794884400000,
+      "tag": "0010_order_item_unit_cost",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1794888000000,
+      "tag": "0011_cash_payment_method",
+      "breakpoints": true
     }
   ]
 }

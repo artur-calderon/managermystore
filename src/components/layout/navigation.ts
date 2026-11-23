@@ -31,7 +31,6 @@ const navigation: NavGroup[] = [
       { href: "/painel", label: "Visão geral", icon: "grid_view", exact: true },
       { href: "/painel/pedidos", label: "Pedidos", icon: "receipt_long", action: "orders.view" },
       { href: "/garcom", label: "Modo garçom", icon: "room_service", action: "orders.create" },
-      { href: "/painel/cozinha", label: "Cozinha", icon: "soup_kitchen", action: "orders.kitchen" },
       {
         href: "/painel/mesas",
         label: "Mesas",
@@ -88,7 +87,6 @@ export function navigationFor(role: Role, badges: { orders?: string; tables?: st
 export const pageTitles: Record<string, string> = {
   "/painel": "Visão geral",
   "/painel/pedidos": "Pedidos",
-  "/painel/cozinha": "Cozinha",
   "/painel/mesas": "Mesas",
   "/painel/mesas/cadastro": "Mesas e ambientes",
   "/painel/produtos": "Produtos e cardápio",

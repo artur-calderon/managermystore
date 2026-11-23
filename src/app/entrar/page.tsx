@@ -16,7 +16,7 @@ export default function LoginPage() {
           Senha
           <input className={fieldClassName} name="password" type="password" required />
         </label>
-        <SubmitButton>Entrar</SubmitButton>
+        <SubmitButton pendingLabel="Entrando…">Entrar</SubmitButton>
       </BoundForm>
       <Link href="/cadastrar" className="text-body-compact text-primary">
         Cadastrar estabelecimento

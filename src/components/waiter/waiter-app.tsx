@@ -116,6 +116,7 @@ export function WaiterApp({
   timeZone,
   canViewOrders,
   panelHref,
+  showBackToPanel = false,
 }: {
   tables: WaiterTable[];
   products: WaiterProduct[];
@@ -128,6 +129,8 @@ export function WaiterApp({
   timeZone: string;
   canViewOrders: boolean;
   panelHref: string;
+  /** Gestão (admin/proprietário) usa o modo garçom de passagem: mostra um botão para voltar ao painel. */
+  showBackToPanel?: boolean;
 }) {
   const router = useRouter();
   const [view, setView] = useState<View>("mesas");
@@ -293,6 +296,15 @@ export function WaiterApp({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-space-sm">
+            {showBackToPanel ? (
+              <Link
+                href={panelHref}
+                className="inline-flex h-9 items-center gap-1 rounded-full border border-outline-variant/40 bg-surface-container-lowest px-3 text-body-compact font-medium text-on-surface transition-transform hover:bg-surface-container-low active:scale-95"
+              >
+                <Icon name="arrow_back" />
+                Painel
+              </Link>
+            ) : null}
             <div className="hidden flex-col items-end sm:flex">
               <span className="text-label-micro font-medium text-on-surface-variant">{userName}</span>
               <span className="text-label-micro font-semibold text-primary">{roleLabel}</span>
@@ -1216,7 +1228,7 @@ function ComandaView({
             name={sending ? "progress_activity" : "send"}
             className={`text-[20px] ${sending ? "animate-spin" : ""}`}
           />
-          {sending ? "Enviando pedido..." : "Enviar para cozinha"}
+          {sending ? "Enviando pedido…" : "Enviar para cozinha"}
         </button>
         <p className="text-center text-label-micro text-on-surface-variant">
           O pedido aparece em Pedidos, na coluna Novos.

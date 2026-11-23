@@ -348,6 +348,8 @@ export const orderItems = pgTable(
     quantity: integer("quantity").notNull(),
     // Preço unitário já com a variação e os adicionais cobrados.
     unitPrice: money("unit_price").notNull(),
+    // Custo unitário do produto no momento da venda (nulo se o produto não tinha custo cadastrado).
+    unitCost: money("unit_cost"),
     // Cópia da variação e das opções no momento do pedido (editar o produto não altera pedidos).
     variantId: uuid("variant_id").references(() => productVariants.id, { onDelete: "set null" }),
     variantName: text("variant_name"),
@@ -381,6 +383,7 @@ export const orderItems = pgTable(
     }).onDelete("restrict"),
     check("order_items_quantity_check", sql`${table.quantity} > 0`),
     check("order_items_price_check", sql`${table.unitPrice} >= 0`),
+    check("order_items_cost_check", sql`${table.unitCost} is null or ${table.unitCost} >= 0`),
     index("order_items_establishment_product_idx").on(table.establishmentId, table.productId),
   ],
 );
@@ -396,6 +399,8 @@ export const cashMovements = pgTable(
     type: text("type").notNull(),
     amount: money("amount").notNull(),
     description: text("description"),
+    // Forma de pagamento da venda (nulo em lançamentos manuais e vendas antigas).
+    paymentMethod: text("payment_method"),
     occurredAt: timestamp("occurred_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -417,6 +422,10 @@ export const cashMovements = pgTable(
     }).onDelete("restrict"),
     check("cash_movements_type_check", sql`${table.type} in ('in', 'out')`),
     check("cash_movements_amount_check", sql`${table.amount} > 0`),
+    check(
+      "cash_movements_payment_method_check",
+      sql`${table.paymentMethod} is null or ${table.paymentMethod} in ('cash', 'pix', 'credit_card', 'debit_card', 'meal_voucher')`,
+    ),
     check(
       "cash_movements_description_check",
       sql`${table.type} = 'in' or ${table.description} is not null`,

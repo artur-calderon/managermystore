@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { isPaymentMethod } from "@/lib/payment-methods";
 import { waiterOrderSchema } from "@/lib/validations/forms";
 import { requireActor } from "@/server/context";
 import { actionError, type ActionState } from "@/server/action";
@@ -79,7 +80,6 @@ export async function advanceOrderAction(
     await advanceOrder(actor, String(formData.get("orderId")));
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
-    revalidatePath("/painel/cozinha");
     return { success: "Status atualizado." };
   } catch (error) {
     return actionError(error);
@@ -125,12 +125,14 @@ export async function closeOrderAction(
 ): Promise<ActionState> {
   try {
     const actor = await requireActor();
-    await closeOrder(actor, String(formData.get("orderId")));
+    const method = String(formData.get("paymentMethod") ?? "");
+    await closeOrder(actor, String(formData.get("orderId")), isPaymentMethod(method) ? method : undefined);
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
     revalidatePath("/painel/mesas");
     revalidatePath("/painel/caixa");
-    return { success: "Pedido fechado." };
+    revalidatePath("/painel/relatorios");
+    return { success: "Conta fechada e lançada no caixa." };
   } catch (error) {
     return actionError(error);
   }
@@ -170,7 +172,6 @@ export async function sendWaiterOrderAction(input: {
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
     revalidatePath("/painel/mesas");
-    revalidatePath("/painel/cozinha");
     revalidatePath("/garcom");
     return { success: "Pedido enviado para a cozinha.", orderId: order.id };
   } catch (error) {

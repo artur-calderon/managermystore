@@ -6,13 +6,13 @@ import { useMemo, useState } from "react";
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
 import {
-  cancelOrderAction,
-  closeOrderAction,
   createWaiterOrderAction,
   removeItemAction,
   upsertItemAction,
 } from "@/modules/orders/actions";
 import { deactivateTableAction, updateTableAction } from "@/modules/tables/actions";
+import { CancelOrderForm } from "@/components/orders/cancel-order-form";
+import { CloseOrderForm } from "@/components/orders/close-order-form";
 import { formatMoney } from "@/server/money";
 
 export type FloorItem = {
@@ -42,7 +42,7 @@ type ProductOption = { id: string; name: string };
 const orderStatusLabels: Record<FloorOrder["status"], string> = {
   pending: "Nova",
   preparing: "Em preparo",
-  ready: "Pronta para fechar",
+  ready: "Pronta",
 };
 
 export function TablesFloor({
@@ -270,7 +270,7 @@ function TableDetail({
       {table.orders.length === 0 && canCreate ? (
         <BoundForm action={createWaiterOrderAction}>
           <input type="hidden" name="tableId" value={table.id} />
-          <SubmitButton>Abrir comanda</SubmitButton>
+          <SubmitButton pendingLabel="Abrindo…">Abrir comanda</SubmitButton>
         </BoundForm>
       ) : null}
 
@@ -328,31 +328,13 @@ function TableDetail({
                 </select>
               )}
               <input className={fieldClassName} name="quantity" type="number" min={1} defaultValue={1} />
-              <SubmitButton>Lançar item</SubmitButton>
+              <SubmitButton pendingLabel="Lançando…">Lançar item</SubmitButton>
             </BoundForm>
           ) : null}
           <div className="grid gap-2">
-            {order.status === "ready" && canClose ? (
-              <BoundForm action={closeOrderAction}>
-                <input type="hidden" name="orderId" value={order.id} />
-                <button
-                  type="submit"
-                  className="h-9 w-full rounded bg-primary text-body-compact font-semibold text-on-primary hover:bg-primary-container"
-                >
-                  Fechar conta
-                </button>
-              </BoundForm>
-            ) : null}
+            {canClose ? <CloseOrderForm orderId={order.id} total={order.totalAmount} place={table.name} /> : null}
             {canCancel ? (
-              <BoundForm action={cancelOrderAction}>
-                <input type="hidden" name="orderId" value={order.id} />
-                <button
-                  type="submit"
-                  className="h-9 w-full rounded border border-outline-variant/40 bg-surface-container-lowest text-body-compact font-medium text-error"
-                >
-                  Cancelar comanda
-                </button>
-              </BoundForm>
+              <CancelOrderForm orderId={order.id} total={order.totalAmount} place={table.name} />
             ) : null}
           </div>
         </section>
@@ -363,7 +345,7 @@ function TableDetail({
           <BoundForm action={updateTableAction}>
             <input type="hidden" name="tableId" value={table.id} />
             <input className={fieldClassName} name="name" defaultValue={table.name} required />
-            <SubmitButton>Renomear</SubmitButton>
+            <SubmitButton pendingLabel="Renomeando…">Renomear</SubmitButton>
           </BoundForm>
           {table.orders.length === 0 ? (
             <BoundForm action={deactivateTableAction}>

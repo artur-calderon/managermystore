@@ -10,12 +10,15 @@ export function BoundForm({
   children,
   className = "grid gap-3",
   onSuccess,
+  id,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>;
   children: React.ReactNode;
   className?: string;
   /** Chamado a cada envio concluído com sucesso (ex.: fechar um modal). */
   onSuccess?: () => void;
+  /** Permite enviar o formulário por um botão fora dele (ex.: num alerta de confirmação). */
+  id?: string;
 }) {
   const [state, formAction] = useActionState(action, null);
   const onSuccessRef = useRef(onSuccess);
@@ -29,7 +32,7 @@ export function BoundForm({
   }, [state]);
 
   return (
-    <form action={formAction} className={className}>
+    <form id={id} action={formAction} className={className}>
       {children}
       {state?.error ? <p className="text-body-compact text-error" role="alert">{state.error}</p> : null}
       {state?.success ? <p className="text-body-compact text-emerald-800">{state.success}</p> : null}
@@ -37,7 +40,14 @@ export function BoundForm({
   );
 }
 
-export function SubmitButton({ children }: { children: React.ReactNode }) {
+export function SubmitButton({
+  children,
+  pendingLabel,
+}: {
+  children: React.ReactNode;
+  /** Texto enquanto envia, de acordo com a ação (ex.: "Entrando…", "Registrando…"). */
+  pendingLabel: string;
+}) {
   const { pending } = useFormStatus();
 
   return (
@@ -46,7 +56,7 @@ export function SubmitButton({ children }: { children: React.ReactNode }) {
       disabled={pending}
       className="inline-flex h-8 w-fit items-center rounded bg-primary px-3 text-body-medium font-medium text-on-primary disabled:opacity-60"
     >
-      {pending ? "Salvando…" : children}
+      {pending ? pendingLabel : children}
     </button>
   );
 }

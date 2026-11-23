@@ -6,8 +6,6 @@ import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/for
 import { Icon } from "@/components/ui/icon";
 import {
   advanceOrderAction,
-  cancelOrderAction,
-  closeOrderAction,
   createWaiterOrderAction,
   dispatchOrderAction,
   removeItemAction,
@@ -15,6 +13,9 @@ import {
 } from "@/modules/orders/actions";
 import { isPaymentMethod, paymentMethodIcons, paymentMethodLabels } from "@/lib/payment-methods";
 import { formatMoney } from "@/server/money";
+import { canCloseFrom } from "@/lib/order-closing";
+import { CancelOrderForm } from "@/components/orders/cancel-order-form";
+import { CloseOrderForm } from "@/components/orders/close-order-form";
 
 export type BoardItem = {
   id: string;
@@ -244,6 +245,10 @@ export function OrdersBoard({
                           order={order}
                           canKitchen={canKitchen}
                           canClose={canClose}
+                          onOpen={() => {
+                            setCreating(false);
+                            setSelectedId(order.id);
+                          }}
                         />
                       </div>
                     </article>
@@ -334,7 +339,7 @@ export function OrdersBoard({
               Observações
               <input className={fieldClassName} name="notes" placeholder="Opcional" />
             </label>
-            <SubmitButton>Criar pedido</SubmitButton>
+            <SubmitButton pendingLabel="Criando pedido…">Criar pedido</SubmitButton>
           </BoundForm>
         </Drawer>
       ) : null}
@@ -408,23 +413,34 @@ export function OrdersBoard({
                   ))}
                 </select>
                 <input className={fieldClassName} name="quantity" type="number" min={1} defaultValue={1} />
-                <SubmitButton>Incluir ou alterar item</SubmitButton>
+                <SubmitButton pendingLabel="Incluindo…">Incluir ou alterar item</SubmitButton>
               </BoundForm>
             ) : null}
           </div>
           <div className="mt-4 grid gap-2">
             <CardAction order={selected} canKitchen={canKitchen} canClose={canClose} wide />
+            {canClose && canCloseFrom(selected) ? (
+              <div className="rounded-lg border border-outline-variant/30 p-3">
+                <CloseOrderForm
+                  key={selected.id}
+                  orderId={selected.id}
+                  total={selected.totalAmount}
+                  place={placeLabel(selected)}
+                  defaultMethod={selected.delivery?.paymentMethod}
+                  onSuccess={() => setSelectedId(null)}
+                />
+              </div>
+            ) : null}
             {canCancel && selected.status !== "closed" && selected.status !== "cancelled" ? (
-              <BoundForm action={cancelOrderAction}>
-                <input type="hidden" name="orderId" value={selected.id} />
-                <button
-                  type="submit"
-                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded bg-surface-container-lowest text-body-compact font-semibold text-error"
-                >
-                  <Icon name="cancel" />
-                  Cancelar pedido
-                </button>
-              </BoundForm>
+              <CancelOrderForm
+                orderId={selected.id}
+                total={selected.totalAmount}
+                place={placeLabel(selected)}
+                label="Cancelar pedido"
+                icon="cancel"
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded bg-surface-container-lowest text-body-compact font-semibold text-error"
+                onSuccess={() => setSelectedId(null)}
+              />
             ) : null}
           </div>
         </Drawer>
@@ -438,11 +454,14 @@ function CardAction({
   canKitchen,
   canClose,
   wide = false,
+  onOpen,
 }: {
   order: BoardOrder;
   canKitchen: boolean;
   canClose: boolean;
   wide?: boolean;
+  /** No cartão, "Fechar" abre o detalhe, onde se escolhe a forma de pagamento. */
+  onOpen?: () => void;
 }) {
   const delivery = order.channel === "delivery";
   const label =
@@ -460,8 +479,21 @@ function CardAction({
 
   if (!label) return null;
 
-  const action =
-    label === "Fechar" ? closeOrderAction : label === "Saiu para entrega" ? dispatchOrderAction : advanceOrderAction;
+  if (label === "Fechar") {
+    // No detalhe o formulário de fechamento já aparece abaixo; no cartão, abre o detalhe.
+    if (wide || !onOpen) return null;
+    return (
+      <button
+        type="button"
+        onClick={onOpen}
+        className="h-7 rounded-lg bg-primary px-3 text-label-micro font-medium text-on-primary hover:bg-primary-container"
+      >
+        Fechar
+      </button>
+    );
+  }
+
+  const action = label === "Saiu para entrega" ? dispatchOrderAction : advanceOrderAction;
   const primary = label !== "Pronto";
 
   return (
