@@ -57,6 +57,7 @@ async function Orders() {
 function toBoardOrder(order: Awaited<ReturnType<typeof listActiveOrders>>[number]): BoardOrder {
   return {
     id: order.id,
+    sequence: order.sequence,
     status: order.status as BoardOrder["status"],
     channel: order.channel as BoardOrder["channel"],
     tableName: order.tableName,

@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { CashChangeCalculator } from "@/components/orders/cash-change-calculator";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { BoundForm } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
@@ -79,15 +80,18 @@ export function CloseOrderForm({
           warning="Depois de fechada, a conta não pode ser reaberta nem alterada."
           onClose={() => setConfirming(null)}
         >
-          {place ? (
-            <>
-              A conta de <strong className="font-semibold">{place}</strong> será fechada
-            </>
-          ) : (
-            "A conta será fechada"
-          )}{" "}
-          e <strong className="font-semibold">{formatMoney(total)}</strong> entrará no caixa como{" "}
-          <strong className="font-semibold">{paymentMethodLabels[confirming]}</strong>.
+          <p>
+            {place ? (
+              <>
+                A conta de <strong className="font-semibold">{place}</strong> será fechada
+              </>
+            ) : (
+              "A conta será fechada"
+            )}{" "}
+            e <strong className="font-semibold">{formatMoney(total)}</strong> entrará no caixa como{" "}
+            <strong className="font-semibold">{paymentMethodLabels[confirming]}</strong>.
+          </p>
+          {confirming === "cash" ? <CashChangeCalculator total={Number(total)} /> : null}
         </ConfirmDialog>
       ) : null}
     </BoundForm>

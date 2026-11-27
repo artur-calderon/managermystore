@@ -8,6 +8,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  serial,
   text,
   timestamp,
   unique,
@@ -264,6 +265,9 @@ export const orders = pgTable(
   "orders",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    // Número sequencial simples para identificar o pedido no dia a dia (ex.: "Pedido #42"),
+    // em vez do id técnico; também define a ordem de preparo (menor número = mais antigo).
+    sequence: serial("sequence").notNull(),
     establishmentId: uuid("establishment_id")
       .notNull()
       .references(() => establishments.id, { onDelete: "restrict" }),
@@ -293,6 +297,7 @@ export const orders = pgTable(
   },
   (table) => [
     unique("orders_establishment_id_key").on(table.establishmentId, table.id),
+    unique("orders_sequence_key").on(table.sequence),
     foreignKey({
       columns: [table.establishmentId, table.tableId],
       foreignColumns: [diningTables.establishmentId, diningTables.id],
@@ -334,6 +339,7 @@ export const orders = pgTable(
       .where(sql`${table.status} in ('pending', 'preparing', 'ready', 'out_for_delivery')`),
     index("orders_establishment_table_idx").on(table.establishmentId, table.tableId),
     index("orders_establishment_updated_idx").on(table.establishmentId, table.updatedAt),
+    index("orders_establishment_sequence_idx").on(table.establishmentId, table.sequence),
   ],
 );
 

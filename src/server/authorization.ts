@@ -44,8 +44,8 @@ const staff: Action[] = [
 const grants: Record<Role, readonly Action[]> = {
   owner: [...staff, "ownership.transfer"],
   admin: staff,
-  // Garçom lança pedidos novos pelo modo garçom; não altera itens de pedidos já enviados.
-  waiter: ["catalog.view", "tables.view", "orders.view", "orders.create"],
+  // Garçom lança pedidos novos pelo modo garçom e pode fechar a mesa; não altera itens já enviados.
+  waiter: ["catalog.view", "tables.view", "orders.view", "orders.create", "orders.close"],
   kitchen: ["catalog.view", "orders.view", "orders.kitchen"],
   cashier: ["orders.view", "orders.close", "orders.cancel", "cash.manage", "reports.view"],
 };

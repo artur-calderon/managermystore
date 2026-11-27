@@ -48,6 +48,7 @@ async function Waiter() {
     const current = ordersByTable.get(order.tableId) ?? [];
     current.push({
       id: order.id,
+      sequence: order.sequence,
       status: order.status as "pending" | "preparing" | "ready",
       totalAmount: Number(order.totalAmount),
       createdAt: order.createdAt.toISOString(),
@@ -97,6 +98,7 @@ async function Waiter() {
       now={new Date().toISOString()}
       timeZone={actor.timezone}
       canViewOrders={can(actor.role, "orders.view")}
+      canClose={can(actor.role, "orders.close")}
       panelHref={actor.role === "waiter" ? "/painel/pedidos" : "/painel"}
       showBackToPanel={actor.role !== "waiter"}
     />

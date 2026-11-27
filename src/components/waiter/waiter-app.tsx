@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, useTransition } from "react";
 
 import { LiveRefresh } from "@/components/shared/live-refresh";
+import { CloseTableForm } from "@/components/orders/close-table-form";
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { itemTitle } from "@/lib/order-item-options";
@@ -22,6 +23,8 @@ export type WaiterTable = {
   environmentName: string;
   orders: {
     id: string;
+    /** Número sequencial do pedido (ordem de chegada; menor = mais antigo = prepara primeiro). */
+    sequence: number;
     status: WaiterOrderStatus;
     totalAmount: number;
     createdAt: string;
@@ -115,6 +118,7 @@ export function WaiterApp({
   now,
   timeZone,
   canViewOrders,
+  canClose,
   panelHref,
   showBackToPanel = false,
 }: {
@@ -128,6 +132,8 @@ export function WaiterApp({
   now: string;
   timeZone: string;
   canViewOrders: boolean;
+  /** Garçom com permissão para fechar a mesa (lançar o pagamento e encerrar a conta). */
+  canClose: boolean;
   panelHref: string;
   /** Gestão (admin/proprietário) usa o modo garçom de passagem: mostra um botão para voltar ao painel. */
   showBackToPanel?: boolean;
@@ -223,7 +229,8 @@ export function WaiterApp({
 
   function openTable(tableId: string) {
     setSelectedId(tableId);
-    setView("lancar");
+    // Abre direto a comanda da mesa (mesmo sem pedido); "Adicionar itens" leva para a lista de produtos.
+    setView("comanda");
     window.scrollTo({ top: 0 });
   }
 
@@ -366,12 +373,18 @@ export function WaiterApp({
                 timeZone={timeZone}
                 userName={userName}
                 sending={sending}
+                canClose={canClose}
                 onQuantity={setQuantity}
                 onItemNote={setItemNote}
                 onNotes={setNotes}
                 onClear={clearDraft}
                 onMore={() => goTo("lancar")}
                 onSubmit={submit}
+                onTableClosed={() => {
+                  showFlash("success", `${selected.name}: mesa fechada.`);
+                  setView("mesas");
+                  router.refresh();
+                }}
               />
             </div>
           </div>
@@ -935,12 +948,14 @@ function ComandaView({
   timeZone,
   userName,
   sending,
+  canClose,
   onQuantity,
   onItemNote,
   onNotes,
   onClear,
   onMore,
   onSubmit,
+  onTableClosed,
 }: {
   table: WaiterTable;
   lines: DraftLine[];
@@ -951,15 +966,22 @@ function ComandaView({
   timeZone: string;
   userName: string;
   sending: boolean;
+  canClose: boolean;
   onQuantity: (key: string, quantity: number) => void;
   onItemNote: (key: string, note: string) => void;
   onNotes: (notes: string) => void;
   onClear: () => void;
   onMore: () => void;
   onSubmit: () => void;
+  onTableClosed: () => void;
 }) {
   const occupied = table.orders.length > 0;
+  const [closingTable, setClosingTable] = useState(false);
   const sentTotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  // Junta os itens de todas as rodadas enviadas numa única comanda, em ordem de chegada.
+  const sentItems = [...table.orders]
+    .sort((a, b) => a.sequence - b.sequence)
+    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status })));
   const startedAt = occupied
     ? new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone }).format(
         new Date(table.orders[0].createdAt),
@@ -1025,27 +1047,32 @@ function ComandaView({
             </span>
             <span className="text-metric-table font-semibold text-on-surface">{formatMoney(sentTotal)}</span>
           </div>
+          {/* Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, cada um com seu status. */}
           <ul className="flex flex-col gap-1.5">
-            {table.orders.map((order) => (
-              <li key={order.id} className="rounded-lg bg-surface-container-lowest px-2.5 py-2">
-                <div className="flex items-start justify-between gap-2">
-                  <ul className="min-w-0 text-label-regular text-on-surface-variant">
-                    {order.items.length === 0 ? <li>Sem itens</li> : null}
-                    {order.items.map((item) => (
-                      <li key={item.id} className="min-w-0">
-                        <span className="text-on-surface">
-                          {item.quantity}× {itemTitle(item)}
-                        </span>
-                        {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
-                      </li>
-                    ))}
-                  </ul>
-                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[order.status]}`}>
-                    {statusLabels[order.status]}
-                  </span>
-                </div>
+            {sentItems.length === 0 ? (
+              <li className="rounded-lg bg-surface-container-lowest px-2.5 py-2 text-label-regular text-on-surface-variant">
+                Sem itens
               </li>
-            ))}
+            ) : (
+              sentItems.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-start justify-between gap-2 rounded-lg bg-surface-container-lowest px-2.5 py-2"
+                >
+                  <div className="min-w-0 text-label-regular text-on-surface-variant">
+                    <span className="text-on-surface">
+                      {item.quantity}× {itemTitle(item)}
+                    </span>
+                    {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[item.status]}`}
+                  >
+                    {statusLabels[item.status]}
+                  </span>
+                </li>
+              ))
+            )}
           </ul>
         </div>
       ) : null}
@@ -1197,6 +1224,44 @@ function ComandaView({
           <span className="text-display-lg-mobile font-bold text-primary">{formatMoney(sentTotal + total)}</span>
         </div>
       </div>
+
+      {canClose && occupied ? (
+        <div className="flex flex-col gap-space-sm rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
+          {closingTable ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-body-medium font-semibold text-on-surface">
+                  <Icon name="point_of_sale" className="text-primary" />
+                  Fechar mesa
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setClosingTable(false)}
+                  aria-label="Cancelar fechamento"
+                  className="text-on-surface-variant"
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+              <CloseTableForm
+                tableId={table.id}
+                total={sentTotal}
+                place={table.name}
+                onSuccess={onTableClosed}
+              />
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setClosingTable(true)}
+              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-fixed text-body-medium font-semibold text-on-primary-fixed-variant transition active:scale-[0.98]"
+            >
+              <Icon name="point_of_sale" />
+              Fechar mesa · {formatMoney(sentTotal)}
+            </button>
+          )}
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-space-sm pt-1">
         <div className="grid grid-cols-2 gap-space-sm md:grid-cols-1">

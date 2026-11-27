@@ -31,7 +31,7 @@ export function ConfirmDialog({
   return createPortal(
     <FormModal title={title} icon={icon} onClose={onClose}>
       <div className="grid gap-4">
-        <p className="text-body-default text-on-surface">{children}</p>
+        <div className="text-body-default text-on-surface">{children}</div>
         {warning ? (
           <p className="flex items-start gap-2 rounded-lg bg-surface-container-low px-3 py-2 text-body-compact text-on-surface-variant">
             <Icon name="info" className="mt-px" />

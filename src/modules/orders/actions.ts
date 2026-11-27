@@ -6,11 +6,13 @@ import { isPaymentMethod } from "@/lib/payment-methods";
 import { waiterOrderSchema } from "@/lib/validations/forms";
 import { requireActor } from "@/server/context";
 import { actionError, type ActionState } from "@/server/action";
+import { formatMoney } from "@/server/money";
 
 import {
   advanceOrder,
   cancelOrder,
   closeOrder,
+  closeTable,
   createWaiterOrder,
   dispatchOrder,
   removeOrderItem,
@@ -133,6 +135,30 @@ export async function closeOrderAction(
     revalidatePath("/painel/caixa");
     revalidatePath("/painel/relatorios");
     return { success: "Conta fechada e lançada no caixa." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+export async function closeTableAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const actor = await requireActor();
+    const method = String(formData.get("paymentMethod") ?? "");
+    if (!isPaymentMethod(method)) {
+      return { error: "Escolha a forma de pagamento." };
+    }
+    const result = await closeTable(actor, String(formData.get("tableId") ?? ""), method);
+    revalidatePath("/painel");
+    revalidatePath("/painel/pedidos");
+    revalidatePath("/painel/mesas");
+    revalidatePath("/painel/caixa");
+    revalidatePath("/painel/relatorios");
+    revalidatePath("/garcom");
+    return {
+      success: `Mesa fechada: ${formatMoney(result.totalAmount)} lançado no caixa (${result.closedOrders} comanda${
+        result.closedOrders > 1 ? "s" : ""
+      }).`,
+    };
   } catch (error) {
     return actionError(error);
   }

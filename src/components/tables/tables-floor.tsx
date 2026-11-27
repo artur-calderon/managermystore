@@ -12,7 +12,7 @@ import {
 } from "@/modules/orders/actions";
 import { deactivateTableAction, updateTableAction } from "@/modules/tables/actions";
 import { CancelOrderForm } from "@/components/orders/cancel-order-form";
-import { CloseOrderForm } from "@/components/orders/close-order-form";
+import { CloseTableForm } from "@/components/orders/close-table-form";
 import { formatMoney } from "@/server/money";
 
 export type FloorItem = {
@@ -25,6 +25,8 @@ export type FloorItem = {
 
 export type FloorOrder = {
   id: string;
+  /** Número sequencial do pedido (ordem de chegada; menor = mais antigo = prepara primeiro). */
+  sequence: number;
   status: "pending" | "preparing" | "ready";
   totalAmount: string;
   notes: string | null;
@@ -244,6 +246,12 @@ function TableDetail({
   canCancel: boolean;
 }) {
   const tone = tableTone(table);
+  // Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, cada um com seu status.
+  const mergedItems = [...table.orders]
+    .sort((a, b) => a.sequence - b.sequence)
+    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status })));
+  const pendingOrder = table.orders.find((order) => order.status === "pending");
+  const total = tableTotal(table);
 
   return (
     <div className="flex flex-col gap-3">
@@ -274,30 +282,28 @@ function TableDetail({
         </BoundForm>
       ) : null}
 
-      {table.orders.map((order) => (
-        <section key={order.id} className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-label-micro text-outline">#{order.id.slice(0, 8)}</span>
-            <span className="text-label-micro text-outline">{orderStatusLabels[order.status]}</span>
-          </div>
-          {order.notes ? <p className="text-body-compact text-on-surface-variant">Obs.: {order.notes}</p> : null}
+      {table.orders.length > 0 ? (
+        <section className="flex flex-col gap-2">
           <ul className="max-h-72 divide-y divide-outline-variant/20 overflow-y-auto">
-            {order.items.length === 0 ? (
+            {mergedItems.length === 0 ? (
               <li className="py-2 text-body-compact text-outline">Nenhum item</li>
             ) : (
-              order.items.map((item) => (
+              mergedItems.map((item) => (
                 <li key={item.id} className="flex items-start justify-between gap-3 py-2">
                   <span className="text-body-compact text-on-surface">
                     {item.quantity}x {item.productName}
                     {item.detail ? <span className="block text-label-regular text-primary">{item.detail}</span> : null}
                   </span>
                   <span className="flex items-center gap-2">
+                    <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
+                      {orderStatusLabels[item.status]}
+                    </span>
                     <span className="text-body-compact font-medium">
                       {formatMoney(Number(item.unitPrice) * item.quantity)}
                     </span>
-                    {order.status === "pending" && canUpdateItems ? (
+                    {item.status === "pending" && canUpdateItems && pendingOrder ? (
                       <BoundForm action={removeItemAction}>
-                        <input type="hidden" name="orderId" value={order.id} />
+                        <input type="hidden" name="orderId" value={pendingOrder.id} />
                         <input type="hidden" name="itemId" value={item.id} />
                         <button type="submit" className="text-label-micro text-error">
                           Remover
@@ -311,11 +317,11 @@ function TableDetail({
           </ul>
           <div className="flex items-baseline justify-between border-t border-outline-variant/20 pt-2">
             <span className="text-headline-sm font-semibold">Total</span>
-            <span className="text-metric-headline font-semibold text-primary">{formatMoney(order.totalAmount)}</span>
+            <span className="text-metric-headline font-semibold text-primary">{formatMoney(total)}</span>
           </div>
-          {order.status === "pending" && canUpdateItems ? (
+          {pendingOrder && canUpdateItems ? (
             <BoundForm action={upsertItemAction}>
-              <input type="hidden" name="orderId" value={order.id} />
+              <input type="hidden" name="orderId" value={pendingOrder.id} />
               {products.length === 0 ? (
                 <p className="text-body-compact text-outline">Cadastre um produto para lançar itens.</p>
               ) : (
@@ -332,13 +338,21 @@ function TableDetail({
             </BoundForm>
           ) : null}
           <div className="grid gap-2">
-            {canClose ? <CloseOrderForm orderId={order.id} total={order.totalAmount} place={table.name} /> : null}
-            {canCancel ? (
-              <CancelOrderForm orderId={order.id} total={order.totalAmount} place={table.name} />
-            ) : null}
+            {canClose ? <CloseTableForm tableId={table.id} total={total} place={table.name} /> : null}
+            {canCancel
+              ? table.orders.map((order) => (
+                  <CancelOrderForm
+                    key={order.id}
+                    orderId={order.id}
+                    total={order.totalAmount}
+                    place={table.name}
+                    label={`Cancelar rodada ${orderStatusLabels[order.status].toLowerCase()} (${formatMoney(order.totalAmount)})`}
+                  />
+                ))
+              : null}
           </div>
         </section>
-      ))}
+      ) : null}
 
       {canManage ? (
         <div className="grid gap-3 border-t border-outline-variant/20 pt-3">

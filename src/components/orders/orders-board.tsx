@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useFormStatus } from "react-dom";
 
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
@@ -29,6 +30,8 @@ export type BoardItem = {
 
 export type BoardOrder = {
   id: string;
+  /** Número sequencial do pedido (ordem de chegada; menor = mais antigo = prepara primeiro). */
+  sequence: number;
   status: "pending" | "preparing" | "ready" | "out_for_delivery" | "closed" | "cancelled";
   channel: "waiter" | "catalog" | "delivery";
   tableName: string | null;
@@ -203,7 +206,11 @@ export function OrdersBoard({
           }`}
         >
           {columns.map((column) => {
-            const columnOrders = filtered.filter((order) => order.status === column.status);
+            // Nas colunas em andamento, o mais antigo (menor número) fica no topo: é o próximo a preparar,
+            // e ninguém "pula a vez". Em "Fechados" o mais recente aparece primeiro, como histórico.
+            const columnOrders = filtered
+              .filter((order) => order.status === column.status)
+              .sort((a, b) => (column.status === "closed" ? b.sequence - a.sequence : a.sequence - b.sequence));
             return (
               <section key={column.status} className="flex flex-col gap-3 rounded-xl bg-surface-container-low/50 p-3">
                 <div className="flex items-center justify-between px-1">
@@ -224,7 +231,7 @@ export function OrdersBoard({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-body-medium font-semibold text-on-surface">
-                          #{order.id.slice(0, 8)} · {placeLabel(order)}
+                          #{order.sequence} · {placeLabel(order)}
                         </span>
                         <span className="font-mono text-label-micro text-outline">
                           {ageLabel(order, now, timeZone)}
@@ -290,7 +297,7 @@ export function OrdersBoard({
                         setSelectedId(order.id);
                       }}
                     >
-                      <td className="px-3 py-3 font-mono font-semibold text-primary">#{order.id.slice(0, 8)}</td>
+                      <td className="px-3 py-3 font-mono font-semibold text-primary">#{order.sequence}</td>
                       <td className="px-3 py-3">{order.channel === "waiter" ? "Salão" : "Catálogo"}</td>
                       <td className="px-3 py-3 font-medium">{placeLabel(order)}</td>
                       <td className="max-w-xs truncate px-3 py-3 text-on-surface-variant">{summary(order)}</td>
@@ -346,7 +353,7 @@ export function OrdersBoard({
 
       {selected ? (
         <Drawer
-          title={`Pedido #${selected.id.slice(0, 8)}`}
+          title={`Pedido #${selected.sequence}`}
           subtitle={`${placeLabel(selected)} · ${statusLabels[selected.status]}`}
           onClose={() => setSelectedId(null)}
         >
@@ -495,19 +502,43 @@ function CardAction({
 
   const action = label === "Saiu para entrega" ? dispatchOrderAction : advanceOrderAction;
   const primary = label !== "Pronto";
+  const pendingLabel =
+    label === "Aceitar" ? "Aceitando…" : label === "Pronto" ? "Marcando…" : "Enviando…";
 
   return (
     <BoundForm action={action}>
       <input type="hidden" name="orderId" value={order.id} />
-      <button
-        type="submit"
-        className={`rounded-lg px-3 font-medium ${
-          wide ? "h-10 w-full text-body-medium" : "h-7 text-label-micro"
-        } ${primary ? "bg-primary text-on-primary hover:bg-primary-container" : "bg-surface-container-high text-on-surface"}`}
-      >
-        {label}
-      </button>
+      <AdvanceButton label={label} pendingLabel={pendingLabel} primary={primary} wide={wide} />
     </BoundForm>
+  );
+}
+
+/**
+ * Some feedback visual (desabilita e troca o texto) enquanto o avanço de status está em andamento,
+ * para um clique duplo em "Aceitar" não disparar duas transições e pular direto para "Pronto".
+ */
+function AdvanceButton({
+  label,
+  pendingLabel,
+  primary,
+  wide,
+}: {
+  label: string;
+  pendingLabel: string;
+  primary: boolean;
+  wide: boolean;
+}) {
+  const { pending } = useFormStatus();
+  return (
+    <button
+      type="submit"
+      disabled={pending}
+      className={`rounded-lg px-3 font-medium disabled:opacity-60 ${
+        wide ? "h-10 w-full text-body-medium" : "h-7 text-label-micro"
+      } ${primary ? "bg-primary text-on-primary hover:bg-primary-container" : "bg-surface-container-high text-on-surface"}`}
+    >
+      {pending ? pendingLabel : label}
+    </button>
   );
 }
 

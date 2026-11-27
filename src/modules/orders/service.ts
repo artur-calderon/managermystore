@@ -50,6 +50,7 @@ export async function listOrders(establishmentId: string, statuses?: OrderStatus
   const rows = await db
     .select({
       id: orders.id,
+      sequence: orders.sequence,
       status: orders.status,
       channel: orders.channel,
       totalAmount: orders.totalAmount,
@@ -81,6 +82,7 @@ export async function getOrder(establishmentId: string, orderId: string) {
   const [match] = await db
     .select({
       id: orders.id,
+      sequence: orders.sequence,
       status: orders.status,
       channel: orders.channel,
       totalAmount: orders.totalAmount,
@@ -487,6 +489,63 @@ export async function closeOrder(actor: Actor, orderId: string, paymentMethod?: 
     });
 
     return updated;
+  });
+}
+
+/**
+ * Fecha a mesa inteira: fecha de uma vez todas as comandas em andamento da mesa, com a mesma forma
+ * de pagamento, lançando cada uma no caixa. Usado no botão "Fechar mesa" (garçom e painel).
+ */
+export async function closeTable(actor: Actor, tableId: string, paymentMethod: PaymentMethod) {
+  assertCan(actor.role, "orders.close");
+
+  return transaction(async (tx) => {
+    const tableOrders = await tx
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.establishmentId, actor.establishmentId),
+          eq(orders.tableId, tableId),
+          inArray(orders.status, activeOrderStatuses),
+        ),
+      )
+      .for("update");
+
+    // Trava as comandas sempre na mesma ordem (evita deadlock com outra transação concorrente).
+    const closable = [...tableOrders].filter(canCloseFrom).sort((a, b) => a.id.localeCompare(b.id));
+    if (closable.length === 0) {
+      throw new AppError("empty_order", "Não há conta aberta nesta mesa.");
+    }
+
+    let totalCents = 0;
+    let closedCount = 0;
+    for (const order of closable) {
+      const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
+      if (toCents(totalAmount) <= 0) continue;
+
+      await tx
+        .update(orders)
+        .set({ status: "closed", totalAmount, paymentMethod, closedAt: new Date() })
+        .where(eq(orders.id, order.id));
+
+      await recordSale(tx, {
+        establishmentId: actor.establishmentId,
+        orderId: order.id,
+        amount: totalAmount,
+        userId: actor.userId,
+        paymentMethod,
+      });
+
+      totalCents += toCents(totalAmount);
+      closedCount += 1;
+    }
+
+    if (closedCount === 0) {
+      throw new AppError("empty_order", "O pedido não tem valor para lançar no caixa.");
+    }
+
+    return { closedOrders: closedCount, totalAmount: fromCents(totalCents) };
   });
 }
 

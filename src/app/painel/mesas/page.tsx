@@ -37,6 +37,7 @@ async function Tables() {
     const current = ordersByTable.get(order.tableId) ?? [];
     current.push({
       id: order.id,
+      sequence: order.sequence,
       status,
       totalAmount: order.totalAmount,
       notes: order.notes,
