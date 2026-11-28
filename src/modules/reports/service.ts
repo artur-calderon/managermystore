@@ -156,13 +156,14 @@ function soldItemsInPeriod(actor: Actor, period: Period) {
  * Inclui custo: usa o custo gravado no item no momento da venda; se não houver, o custo atual do produto.
  * `productIds`, se informado, restringe aos produtos escolhidos.
  */
-async function soldProducts(actor: Actor, period: Period, productIds?: string[]) {
+async function soldProducts(actor: Actor, period: Period, productIds?: string[], categoryIds?: string[]) {
   const unitCost = sql`coalesce(${orderItems.unitCost}, ${products.costPrice})`;
 
   const rows = await db
     .select({
       productId: orderItems.productId,
       productName: sql<string>`max(${products.name})`,
+      categoryId: sql<string | null>`max(${products.categoryId})`,
       categoryName: sql<string | null>`max(${categories.name})`,
       quantity: sql<number>`sum(${orderItems.quantity})::int`,
       orderCount: sql<number>`count(distinct ${orderItems.orderId})::int`,
@@ -188,6 +189,7 @@ async function soldProducts(actor: Actor, period: Period, productIds?: string[])
       and(
         soldItemsInPeriod(actor, period),
         productIds && productIds.length > 0 ? inArray(orderItems.productId, productIds) : undefined,
+        categoryIds && categoryIds.length > 0 ? inArray(products.categoryId, categoryIds) : undefined,
       ),
     )
     .groupBy(orderItems.productId)
@@ -204,6 +206,7 @@ async function soldProducts(actor: Actor, period: Period, productIds?: string[])
       // Custo médio por unidade entre as unidades que têm custo.
       unitCostCents: costed > 0 ? Math.round(totalCost / costed) : null,
       missingCost: row.quantity - costed,
+      unitPriceCents: row.quantity > 0 ? Math.round(revenue / row.quantity) : 0,
     };
   });
 }
@@ -316,7 +319,24 @@ export type CategorySalesRow = Awaited<ReturnType<typeof soldCategories>>[number
  */
 export async function getCategoryDetailReport(actor: Actor, from: string, to: string, categoryIds?: string[]) {
   const period = await resolvePeriod(actor, from, to);
-  const rows = await soldCategories(actor, period, categoryIds);
+  const [categoryRows, productRows] = await Promise.all([
+    soldCategories(actor, period, categoryIds),
+    // Produtos de cada categoria (mesmo filtro), para listar abaixo do total da categoria.
+    soldProducts(actor, period, undefined, categoryIds),
+  ]);
+
+  const productsByCategory = new Map<string, typeof productRows>();
+  for (const product of productRows) {
+    if (!product.categoryId) continue;
+    const current = productsByCategory.get(product.categoryId) ?? [];
+    current.push(product);
+    productsByCategory.set(product.categoryId, current);
+  }
+
+  const rows = categoryRows.map((row) => ({
+    ...row,
+    products: productsByCategory.get(row.categoryId) ?? [],
+  }));
 
   const totals = rows.reduce(
     (acc, row) => ({

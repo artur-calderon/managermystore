@@ -500,12 +500,93 @@ async function ProductDetailReportView({
       >
         {report.rows.length === 0 ? (
           <Empty>Nenhum {groupLabel} vendido no período (ou nenhum dos selecionados foi vendido).</Empty>
+        ) : group === "categoria" ? (
+          <ul className="divide-y divide-outline-variant/20">
+            {report.rows.map((row) => {
+              if (!("productCount" in row)) return null;
+              return (
+                <li key={row.categoryId}>
+                  <details className="group">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-space-md py-3">
+                      <div>
+                        <p className="font-medium text-on-surface">{row.categoryName}</p>
+                        <p className="text-label-micro text-outline">
+                          {row.productCount} {row.productCount === 1 ? "produto" : "produtos"} · {units(row.quantity)}
+                          {row.missingCost > 0 ? (
+                            <> · {row.missingCost === row.quantity ? "sem preço de custo" : `${units(row.missingCost)} sem custo`}</>
+                          ) : null}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <div className="text-right">
+                          <div className="text-label-micro tracking-wider text-outline uppercase">Receita</div>
+                          <div className="font-semibold text-on-surface">{money(row.revenueCents)}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-label-micro tracking-wider text-outline uppercase">Custo</div>
+                          <div className="font-semibold text-on-surface">
+                            {row.unitCostCents === null ? "—" : money(row.totalCostCents)}
+                          </div>
+                        </div>
+                        <Icon name="expand_more" className="text-outline transition-transform group-open:rotate-180" />
+                      </div>
+                    </summary>
+                    <div className="border-t border-outline-variant/20 px-space-md pt-2 pb-3">
+                      {row.products.length === 0 ? (
+                        <p className="py-2 text-body-compact text-outline">Nenhum produto vendido no período.</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-body-compact">
+                            <thead>
+                              <tr className="border-b border-outline-variant/20 text-label-micro tracking-wider text-outline uppercase">
+                                <th className={th}>Produto</th>
+                                <th className={`${th} text-right`}>Qtd.</th>
+                                <th className={`${th} text-right`}>Preço unit.</th>
+                                <th className={`${th} text-right`}>Custo unit.</th>
+                                <th className={`${th} text-right`}>Receita</th>
+                                <th className={`${th} text-right`}>Custo</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-outline-variant/20">
+                              {row.products.map((product) => (
+                                <tr key={product.productId}>
+                                  <td className={td}>
+                                    <div className="font-medium text-on-surface">{product.productName}</div>
+                                    {product.missingCost > 0 ? (
+                                      <div className="text-label-micro text-outline">
+                                        {product.missingCost === product.quantity
+                                          ? "Sem preço de custo"
+                                          : `${units(product.missingCost)} sem custo`}
+                                      </div>
+                                    ) : null}
+                                  </td>
+                                  <td className={`${td} text-right font-semibold`}>{product.quantity}</td>
+                                  <td className={`${td} text-right`}>{money(product.unitPriceCents)}</td>
+                                  <td className={`${td} text-right text-outline`}>
+                                    {product.unitCostCents === null ? "—" : money(product.unitCostCents)}
+                                  </td>
+                                  <td className={`${td} text-right`}>{money(product.revenueCents)}</td>
+                                  <td className={`${td} text-right font-semibold`}>
+                                    {product.unitCostCents === null ? "—" : money(product.totalCostCents)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-body-compact">
               <thead>
                 <tr className="border-b border-outline-variant/20 text-label-micro tracking-wider text-outline uppercase">
-                  <th className={th}>{group === "categoria" ? "Categoria" : "Produto"}</th>
+                  <th className={th}>Produto</th>
                   <th className={`${th} text-right`}>Qtd. vendida</th>
                   <th className={`${th} text-right`}>Preço unit.</th>
                   <th className={`${th} text-right`}>Custo unit.</th>
@@ -515,20 +596,12 @@ async function ProductDetailReportView({
               </thead>
               <tbody className="divide-y divide-outline-variant/20">
                 {report.rows.map((row) => {
-                  const key = "productId" in row ? row.productId : row.categoryId;
-                  const title = "productId" in row ? row.productName : row.categoryName;
+                  if (!("productId" in row)) return null;
                   return (
-                    <tr key={key}>
+                    <tr key={row.productId}>
                       <td className={td}>
-                        <div className="font-medium text-on-surface">{title}</div>
-                        {"productId" in row && row.categoryName ? (
-                          <div className="text-label-micro text-outline">{row.categoryName}</div>
-                        ) : null}
-                        {"productCount" in row ? (
-                          <div className="text-label-micro text-outline">
-                            {row.productCount} {row.productCount === 1 ? "produto" : "produtos"}
-                          </div>
-                        ) : null}
+                        <div className="font-medium text-on-surface">{row.productName}</div>
+                        {row.categoryName ? <div className="text-label-micro text-outline">{row.categoryName}</div> : null}
                         {row.missingCost > 0 ? (
                           <div className="text-label-micro text-outline">
                             {row.missingCost === row.quantity ? "Sem preço de custo" : `${units(row.missingCost)} sem custo`}
