@@ -191,6 +191,42 @@ export async function createCatalogOrder(
   });
 }
 
+/**
+ * Venda avulsa lançada pelo caixa, sem mesa (ex.: balcão, cliente que pede e leva, retirada). Fica
+ * pendente como qualquer pedido — aparece em Pedidos para a cozinha preparar e em Caixa para fechar
+ * quando o cliente pagar. Pode haver várias ao mesmo tempo.
+ */
+export async function createCounterOrder(
+  actor: Actor,
+  input: { items: ItemInput[]; paymentMethod: PaymentMethod; customerName?: string; notes?: string },
+) {
+  assertCan(actor.role, "cash.manage");
+  if (input.items.length === 0) {
+    throw new AppError("empty_order", "Inclua ao menos um produto.");
+  }
+
+  return transaction(async (tx) => {
+    const [order] = await tx
+      .insert(orders)
+      .values({
+        establishmentId: actor.establishmentId,
+        channel: "counter",
+        createdByUserId: actor.userId,
+        paymentMethod: input.paymentMethod,
+        customerName: input.customerName?.trim() || null,
+        notes: input.notes?.trim() || null,
+      })
+      .returning();
+
+    for (const item of byProduct(input.items)) {
+      await addItem(tx, actor.establishmentId, order.id, item, "add");
+    }
+
+    const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
+    return { ...order, totalAmount };
+  });
+}
+
 /** Pedido de delivery feito pelo cliente logado no cardápio digital. */
 export async function createDeliveryOrder(
   customer: Customer,
@@ -366,6 +402,90 @@ export async function removeOrderItem(actor: Actor, orderId: string, itemId: str
     }
     await restoreStock(tx, actor.establishmentId, removed);
 
+    const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
+    return { orderId: order.id, totalAmount };
+  });
+}
+
+/**
+ * Cancela um item já enviado à cozinha (cliente desistiu): diferente de `removeOrderItem`, funciona em
+ * qualquer status em andamento (não só pendente) e não apaga o registro — marca como cancelado, para
+ * ficar no histórico (relatório de desperdício/erros). Sai do total e devolve ao estoque.
+ */
+export async function cancelOrderItem(actor: Actor, orderId: string, itemId: string, reason?: string) {
+  assertCan(actor.role, "orders.cancel");
+
+  return transaction(async (tx) => {
+    const order = await lockOrder(tx, actor.establishmentId, orderId);
+    if (order.status === "closed" || order.status === "cancelled") {
+      throw new AppError("final_order", "Pedidos fechados ou cancelados não podem ser alterados.");
+    }
+
+    const [cancelled] = await tx
+      .update(orderItems)
+      .set({ cancelledAt: new Date(), cancelReason: reason?.trim() || null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(orderItems.id, itemId),
+          eq(orderItems.orderId, order.id),
+          eq(orderItems.establishmentId, actor.establishmentId),
+          isNull(orderItems.cancelledAt),
+        ),
+      )
+      .returning();
+
+    if (!cancelled) {
+      throw new AppError("not_found", "Item não encontrado (ou já cancelado).");
+    }
+
+    await restoreStock(tx, actor.establishmentId, [cancelled]);
+    const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
+    return { orderId: order.id, totalAmount };
+  });
+}
+
+/**
+ * Troca um item por outro produto: cancela o item atual (mesma regra de `cancelOrderItem`) e inclui o
+ * novo item na mesma transação. Ex.: cliente pediu H2O, decidiu por uma Coca.
+ */
+export async function swapOrderItem(actor: Actor, orderId: string, itemId: string, newItem: ItemInput) {
+  assertCan(actor.role, "orders.cancel");
+
+  return transaction(async (tx) => {
+    const order = await lockOrder(tx, actor.establishmentId, orderId);
+    if (order.status === "closed" || order.status === "cancelled") {
+      throw new AppError("final_order", "Pedidos fechados ou cancelados não podem ser alterados.");
+    }
+
+    const [newProduct] = await tx
+      .select({ name: products.name })
+      .from(products)
+      .where(and(eq(products.id, newItem.productId), eq(products.establishmentId, actor.establishmentId)))
+      .limit(1);
+
+    const [cancelled] = await tx
+      .update(orderItems)
+      .set({
+        cancelledAt: new Date(),
+        cancelReason: newProduct ? `Trocado por ${newProduct.name}` : "Troca de produto",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(orderItems.id, itemId),
+          eq(orderItems.orderId, order.id),
+          eq(orderItems.establishmentId, actor.establishmentId),
+          isNull(orderItems.cancelledAt),
+        ),
+      )
+      .returning();
+
+    if (!cancelled) {
+      throw new AppError("not_found", "Item não encontrado (ou já cancelado).");
+    }
+
+    await restoreStock(tx, actor.establishmentId, [cancelled]);
+    await addItem(tx, actor.establishmentId, order.id, newItem, "add");
     const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
     return { orderId: order.id, totalAmount };
   });
@@ -679,6 +799,8 @@ async function addItem(tx: Tx, establishmentId: string, orderId: string, item: I
         eq(orderItems.orderId, orderId),
         eq(orderItems.productId, product.id),
         eq(orderItems.configKey, resolved.configKey),
+        // Item cancelado não conta: lançar o mesmo produto de novo cria uma linha nova.
+        isNull(orderItems.cancelledAt),
       ),
     )
     .limit(1)
@@ -756,7 +878,13 @@ async function recomputeTotal(
   const items = await tx
     .select({ quantity: orderItems.quantity, unitPrice: orderItems.unitPrice })
     .from(orderItems)
-    .where(and(eq(orderItems.establishmentId, establishmentId), eq(orderItems.orderId, orderId)));
+    .where(
+      and(
+        eq(orderItems.establishmentId, establishmentId),
+        eq(orderItems.orderId, orderId),
+        isNull(orderItems.cancelledAt),
+      ),
+    );
 
   const [order] = await tx
     .select({ deliveryFee: orders.deliveryFee })

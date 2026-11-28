@@ -77,10 +77,13 @@ function toBoardOrder(order: Awaited<ReturnType<typeof listActiveOrders>>[number
         : null,
     items: order.items.map((item) => ({
       id: item.id,
+      productId: item.productId,
       productName: itemTitle(item),
       detail: itemDetail(item),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
+      cancelledAt: item.cancelledAt?.toISOString() ?? null,
+      cancelReason: item.cancelReason,
     })),
   };
 }

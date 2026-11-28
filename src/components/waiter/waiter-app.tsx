@@ -10,8 +10,9 @@ import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { itemTitle } from "@/lib/order-item-options";
 import { evaluateSelection, hasChoices, selectionKey, type ProductConfig } from "@/lib/product-config";
-import { sendWaiterOrderAction } from "@/modules/orders/actions";
+import { cancelItemAction, sendWaiterOrderAction, swapItemAction } from "@/modules/orders/actions";
 import { logoutAction } from "@/modules/tenancy/actions";
+import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 
 export type WaiterOrderStatus = "pending" | "preparing" | "ready";
 
@@ -28,7 +29,16 @@ export type WaiterTable = {
     status: WaiterOrderStatus;
     totalAmount: number;
     createdAt: string;
-    items: { id: string; productName: string; variantName: string | null; detail: string; quantity: number }[];
+    items: {
+      id: string;
+      productId: string;
+      productName: string;
+      variantName: string | null;
+      detail: string;
+      quantity: number;
+      cancelledAt: string | null;
+      cancelReason: string | null;
+    }[];
   }[];
 };
 
@@ -119,6 +129,7 @@ export function WaiterApp({
   timeZone,
   canViewOrders,
   canClose,
+  canCancelItems,
   panelHref,
   showBackToPanel = false,
 }: {
@@ -134,6 +145,8 @@ export function WaiterApp({
   canViewOrders: boolean;
   /** Garçom com permissão para fechar a mesa (lançar o pagamento e encerrar a conta). */
   canClose: boolean;
+  /** Quem pode cancelar/trocar um item já enviado (normalmente admin usando o modo garçom). */
+  canCancelItems: boolean;
   panelHref: string;
   /** Gestão (admin/proprietário) usa o modo garçom de passagem: mostra um botão para voltar ao painel. */
   showBackToPanel?: boolean;
@@ -374,6 +387,8 @@ export function WaiterApp({
                 userName={userName}
                 sending={sending}
                 canClose={canClose}
+                canCancelItems={canCancelItems}
+                products={products}
                 onQuantity={setQuantity}
                 onItemNote={setItemNote}
                 onNotes={setNotes}
@@ -949,6 +964,8 @@ function ComandaView({
   userName,
   sending,
   canClose,
+  canCancelItems,
+  products,
   onQuantity,
   onItemNote,
   onNotes,
@@ -967,6 +984,8 @@ function ComandaView({
   userName: string;
   sending: boolean;
   canClose: boolean;
+  canCancelItems: boolean;
+  products: WaiterProduct[];
   onQuantity: (key: string, quantity: number) => void;
   onItemNote: (key: string, note: string) => void;
   onNotes: (notes: string) => void;
@@ -977,11 +996,12 @@ function ComandaView({
 }) {
   const occupied = table.orders.length > 0;
   const [closingTable, setClosingTable] = useState(false);
+  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
   const sentTotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
   // Junta os itens de todas as rodadas enviadas numa única comanda, em ordem de chegada.
   const sentItems = [...table.orders]
     .sort((a, b) => a.sequence - b.sequence)
-    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status })));
+    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status, orderId: order.id })));
   const startedAt = occupied
     ? new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone }).format(
         new Date(table.orders[0].createdAt),
@@ -1054,24 +1074,80 @@ function ComandaView({
                 Sem itens
               </li>
             ) : (
-              sentItems.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-start justify-between gap-2 rounded-lg bg-surface-container-lowest px-2.5 py-2"
-                >
-                  <div className="min-w-0 text-label-regular text-on-surface-variant">
-                    <span className="text-on-surface">
-                      {item.quantity}× {itemTitle(item)}
-                    </span>
-                    {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[item.status]}`}
-                  >
-                    {statusLabels[item.status]}
-                  </span>
-                </li>
-              ))
+              sentItems.map((item) => {
+                const cancelled = Boolean(item.cancelledAt);
+                return (
+                  <li key={item.id} className="flex flex-col gap-1 rounded-lg bg-surface-container-lowest px-2.5 py-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 text-label-regular text-on-surface-variant">
+                        <span className={cancelled ? "text-outline line-through" : "text-on-surface"}>
+                          {item.quantity}× {itemTitle(item)}
+                        </span>
+                        {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
+                        {cancelled ? (
+                          <span className="block text-label-micro text-error">
+                            Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[item.status]}`}
+                      >
+                        {statusLabels[item.status]}
+                      </span>
+                    </div>
+                    {!cancelled && canCancelItems ? (
+                      <div className="flex items-center gap-3 pl-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                          className="text-label-micro font-medium text-primary"
+                        >
+                          Trocar produto
+                        </button>
+                        <BoundForm action={cancelItemAction} className="contents">
+                          <input type="hidden" name="orderId" value={item.orderId} />
+                          <input type="hidden" name="itemId" value={item.id} />
+                          <button type="submit" className="text-label-micro font-medium text-error">
+                            Cancelar item
+                          </button>
+                        </BoundForm>
+                      </div>
+                    ) : null}
+                    {swappingItemId === item.id ? (
+                      <BoundForm
+                        action={swapItemAction}
+                        className="flex flex-wrap items-center gap-1.5 pt-1"
+                        onSuccess={() => setSwappingItemId(null)}
+                      >
+                        <input type="hidden" name="orderId" value={item.orderId} />
+                        <input type="hidden" name="itemId" value={item.id} />
+                        <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+                          <option value="">Novo produto</option>
+                          {products.map((product) => (
+                            <option key={product.id} value={product.id}>
+                              {product.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className={`${fieldClassName} w-16`}
+                          name="quantity"
+                          type="number"
+                          min={1}
+                          defaultValue={item.quantity}
+                        />
+                        <SubmitButton
+                          pendingLabel="Trocando…"
+                          className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+                        >
+                          Confirmar
+                        </SubmitButton>
+                      </BoundForm>
+                    ) : null}
+                  </li>
+                );
+              })
             )}
           </ul>
         </div>

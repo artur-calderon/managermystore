@@ -1,10 +1,11 @@
-export const reportTabs = ["produtos", "caixa", "custos"] as const;
+export const reportTabs = ["produtos", "caixa", "custos", "por-produto"] as const;
 export type ReportTab = (typeof reportTabs)[number];
 
 export const reportTabLabels: Record<ReportTab, string> = {
   produtos: "Mais vendidos",
   caixa: "Entradas e saídas",
   custos: "Custos",
+  "por-produto": "Por produto",
 };
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;

@@ -99,6 +99,13 @@
       "when": 1794895200000,
       "tag": "0013_orders_sequence",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1794898800000,
+      "tag": "0014_order_items_cancel_counter_channel",
+      "breakpoints": true
     }
   ]
 }

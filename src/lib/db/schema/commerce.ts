@@ -256,7 +256,7 @@ export type OrderStatus = (typeof orderStatuses)[number];
 /** Pedidos em andamento (ainda não fechados nem cancelados). */
 export const activeOrderStatuses = ["pending", "preparing", "ready", "out_for_delivery"] as const;
 export type ActiveOrderStatus = (typeof activeOrderStatuses)[number];
-export const orderChannels = ["waiter", "catalog", "delivery"] as const;
+export const orderChannels = ["waiter", "catalog", "delivery", "counter"] as const;
 export type OrderChannel = (typeof orderChannels)[number];
 
 export { paymentMethods, type PaymentMethod } from "../../payment-methods";
@@ -317,13 +317,14 @@ export const orders = pgTable(
           ${table.channel} = 'delivery' and ${table.tableId} is null and ${table.createdByUserId} is null
           and ${table.customerId} is not null and ${table.deliveryAddress} is not null and ${table.paymentMethod} is not null
         )
+        or (${table.channel} = 'counter' and ${table.tableId} is null and ${table.createdByUserId} is not null)
       )`,
     ),
     check(
       "orders_status_check",
       sql`${table.status} in ('pending', 'preparing', 'ready', 'out_for_delivery', 'closed', 'cancelled')`,
     ),
-    check("orders_channel_value_check", sql`${table.channel} in ('waiter', 'catalog', 'delivery')`),
+    check("orders_channel_value_check", sql`${table.channel} in ('waiter', 'catalog', 'delivery', 'counter')`),
     check("orders_total_check", sql`${table.totalAmount} >= 0`),
     check("orders_delivery_fee_check", sql`${table.deliveryFee} >= 0`),
     check("orders_change_for_check", sql`${table.changeFor} is null or ${table.changeFor} > 0`),
@@ -363,6 +364,10 @@ export const orderItems = pgTable(
     notes: text("notes"),
     // Identifica a configuração (variação + opções + observação); "" para o produto simples.
     configKey: text("config_key").notNull().default(""),
+    // Item cancelado depois de enviado (cliente desistiu ou trocou por outro produto): fica no
+    // histórico para auditoria/relatório de desperdício, mas sai do total e devolve ao estoque.
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true, mode: "date" }),
+    cancelReason: text("cancel_reason"),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -371,7 +376,14 @@ export const orderItems = pgTable(
       .defaultNow(),
   },
   (table) => [
-    unique("order_items_order_product_config_key").on(table.orderId, table.productId, table.configKey),
+    // Só vale para itens ativos: um item cancelado não impede lançar o mesmo produto de novo.
+    uniqueIndex("order_items_order_product_config_active_key")
+      .on(table.orderId, table.productId, table.configKey)
+      .where(sql`${table.cancelledAt} is null`),
+    check(
+      "order_items_cancel_reason_check",
+      sql`${table.cancelReason} is null or ${table.cancelledAt} is not null`,
+    ),
     foreignKey({
       columns: [table.establishmentId, table.orderId],
       foreignColumns: [orders.establishmentId, orders.id],

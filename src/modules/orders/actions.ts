@@ -11,11 +11,14 @@ import { formatMoney } from "@/server/money";
 import {
   advanceOrder,
   cancelOrder,
+  cancelOrderItem,
   closeOrder,
   closeTable,
+  createCounterOrder,
   createWaiterOrder,
   dispatchOrder,
   removeOrderItem,
+  swapOrderItem,
   upsertOrderItem,
 } from "./service";
 
@@ -70,6 +73,71 @@ export async function removeItemAction(
     return { success: "Item removido." };
   } catch (error) {
     return actionError(error);
+  }
+}
+
+export async function cancelItemAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const actor = await requireActor();
+    await cancelOrderItem(
+      actor,
+      String(formData.get("orderId")),
+      String(formData.get("itemId")),
+      String(formData.get("reason") ?? "") || undefined,
+    );
+    revalidatePath("/painel");
+    revalidatePath("/painel/pedidos");
+    revalidatePath("/painel/mesas");
+    revalidatePath("/garcom");
+    return { success: "Item cancelado." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+export async function swapItemAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const actor = await requireActor();
+    const productId = String(formData.get("productId") ?? "");
+    if (!productId) return { error: "Escolha o novo produto." };
+    await swapOrderItem(actor, String(formData.get("orderId")), String(formData.get("itemId")), {
+      productId,
+      quantity: Number(formData.get("quantity") ?? 1),
+    });
+    revalidatePath("/painel");
+    revalidatePath("/painel/pedidos");
+    revalidatePath("/painel/mesas");
+    revalidatePath("/garcom");
+    return { success: "Item trocado." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+export async function createCounterOrderAction(input: {
+  items: { productId: string; quantity: number }[];
+  paymentMethod: string;
+  customerName?: string;
+}): Promise<{ error?: string; success?: string; orderId?: string }> {
+  try {
+    const actor = await requireActor();
+    if (!isPaymentMethod(input.paymentMethod)) {
+      return { error: "Escolha a forma de pagamento." };
+    }
+    if (input.items.length === 0) {
+      return { error: "Inclua ao menos um produto." };
+    }
+    const order = await createCounterOrder(actor, {
+      items: input.items,
+      paymentMethod: input.paymentMethod,
+      customerName: input.customerName,
+    });
+    revalidatePath("/painel");
+    revalidatePath("/painel/pedidos");
+    revalidatePath("/painel/caixa");
+    return { success: `Venda #${order.sequence} registrada, aguardando preparo/pagamento.`, orderId: order.id };
+  } catch (error) {
+    return actionError(error) ?? { error: "Não foi possível registrar a venda." };
   }
 }
 

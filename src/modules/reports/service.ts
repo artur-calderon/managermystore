@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import {
@@ -154,8 +154,9 @@ function soldItemsInPeriod(actor: Actor, period: Period) {
 /**
  * Itens vendidos (pedidos fechados) no período, agrupados por produto.
  * Inclui custo: usa o custo gravado no item no momento da venda; se não houver, o custo atual do produto.
+ * `productIds`, se informado, restringe aos produtos escolhidos.
  */
-async function soldProducts(actor: Actor, period: Period) {
+async function soldProducts(actor: Actor, period: Period, productIds?: string[]) {
   const unitCost = sql`coalesce(${orderItems.unitCost}, ${products.costPrice})`;
 
   const rows = await db
@@ -183,7 +184,12 @@ async function soldProducts(actor: Actor, period: Period) {
       categories,
       and(eq(categories.id, products.categoryId), eq(categories.establishmentId, products.establishmentId)),
     )
-    .where(soldItemsInPeriod(actor, period))
+    .where(
+      and(
+        soldItemsInPeriod(actor, period),
+        productIds && productIds.length > 0 ? inArray(orderItems.productId, productIds) : undefined,
+      ),
+    )
     .groupBy(orderItems.productId)
     .orderBy(sql`sum(${orderItems.quantity}) desc`, sql`max(${products.name})`);
 
@@ -217,6 +223,32 @@ export async function getProductSalesReport(actor: Actor, from: string, to: stri
       share: quantity === 0 ? 0 : row.quantity / quantity,
     })),
     totals: { quantity, revenueCents: revenue, productCount: rows.length },
+  };
+}
+
+/**
+ * Relatório por produto: quantidade vendida, preço/custo unitário (médio) e totais de venda e custo.
+ * `productIds`, se informado, restringe aos produtos escolhidos; sem filtro, traz todos os vendidos.
+ */
+export async function getProductDetailReport(actor: Actor, from: string, to: string, productIds?: string[]) {
+  const period = await resolvePeriod(actor, from, to);
+  const rows = await soldProducts(actor, period, productIds);
+
+  const totals = rows.reduce(
+    (acc, row) => ({
+      quantity: acc.quantity + row.quantity,
+      revenueCents: acc.revenueCents + row.revenueCents,
+      costCents: acc.costCents + row.totalCostCents,
+    }),
+    { quantity: 0, revenueCents: 0, costCents: 0 },
+  );
+
+  return {
+    rows: rows.map((row) => ({
+      ...row,
+      unitPriceCents: row.quantity > 0 ? Math.round(row.revenueCents / row.quantity) : 0,
+    })),
+    totals,
   };
 }
 

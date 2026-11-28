@@ -213,6 +213,9 @@ export function ProductsRegistry({
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="bg-surface-container-low/70">
+                {canManage ? (
+                  <th className="px-3 py-2 text-label-micro tracking-wider text-outline uppercase">Ações</th>
+                ) : null}
                 <th className="px-3.5 py-2 text-label-micro tracking-wider text-outline uppercase">Produto</th>
                 <th className="px-3 py-2 text-label-micro tracking-wider text-outline uppercase">Categoria</th>
                 <th className="px-3 py-2 text-right text-label-micro tracking-wider text-outline uppercase">
@@ -228,11 +231,6 @@ export function ProductsRegistry({
                 <th className="px-3 py-2 text-center text-label-micro tracking-wider text-outline uppercase">
                   Status
                 </th>
-                {canManage ? (
-                  <th className="px-3 py-2 text-right text-label-micro tracking-wider text-outline uppercase">
-                    Ações
-                  </th>
-                ) : null}
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-container-low">
@@ -250,6 +248,47 @@ export function ProductsRegistry({
                       product.isAvailable ? "" : "opacity-85"
                     }`}
                   >
+                    {canManage ? (
+                      <td className="px-3 py-2.5">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            className="rounded p-1 text-outline transition-colors hover:bg-surface-container hover:text-primary"
+                            title="Editar"
+                            onClick={() => openProduct(product)}
+                          >
+                            <Icon name="edit" />
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded p-1 text-outline transition-colors hover:bg-surface-container hover:text-primary"
+                            title="Variações e opções"
+                            onClick={() => setOptionsProductId(product.id)}
+                          >
+                            <Icon name="tune" />
+                          </button>
+                          <BoundForm action={setProductAvailabilityAction} className="inline">
+                            <input type="hidden" name="productId" value={product.id} />
+                            <input
+                              type="hidden"
+                              name="isAvailable"
+                              value={product.isAvailable ? "false" : "true"}
+                            />
+                            <button
+                              type="submit"
+                              className={`rounded p-1 transition-colors hover:bg-surface-container ${
+                                product.isAvailable
+                                  ? "text-outline hover:text-error"
+                                  : "text-emerald-700"
+                              }`}
+                              title={product.isAvailable ? "Pausar no cardápio" : "Reativar produto"}
+                            >
+                              <Icon name={product.isAvailable ? "pause_circle" : "play_circle"} />
+                            </button>
+                          </BoundForm>
+                        </div>
+                      </td>
+                    ) : null}
                     <td className="px-3.5 py-2.5">
                       <div className="flex min-w-0 flex-col">
                         <span
@@ -333,47 +372,6 @@ export function ProductsRegistry({
                         </span>
                       )}
                     </td>
-                    {canManage ? (
-                      <td className="px-3 py-2.5 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            className="rounded p-1 text-outline transition-colors hover:bg-surface-container hover:text-primary"
-                            title="Editar"
-                            onClick={() => openProduct(product)}
-                          >
-                            <Icon name="edit" />
-                          </button>
-                          <button
-                            type="button"
-                            className="rounded p-1 text-outline transition-colors hover:bg-surface-container hover:text-primary"
-                            title="Variações e opções"
-                            onClick={() => setOptionsProductId(product.id)}
-                          >
-                            <Icon name="tune" />
-                          </button>
-                          <BoundForm action={setProductAvailabilityAction} className="inline">
-                            <input type="hidden" name="productId" value={product.id} />
-                            <input
-                              type="hidden"
-                              name="isAvailable"
-                              value={product.isAvailable ? "false" : "true"}
-                            />
-                            <button
-                              type="submit"
-                              className={`rounded p-1 transition-colors hover:bg-surface-container ${
-                                product.isAvailable
-                                  ? "text-outline hover:text-error"
-                                  : "text-emerald-700"
-                              }`}
-                              title={product.isAvailable ? "Pausar no cardápio" : "Reativar produto"}
-                            >
-                              <Icon name={product.isAvailable ? "pause_circle" : "play_circle"} />
-                            </button>
-                          </BoundForm>
-                        </div>
-                      </td>
-                    ) : null}
                   </tr>
                 ))
               )}

@@ -15,11 +15,12 @@ import {
   reportTabs,
   type ReportTab,
 } from "@/modules/reports/period";
-import { getCashFlowReport, getCostReport, getProductSalesReport } from "@/modules/reports/service";
+import { getCashFlowReport, getCostReport, getProductDetailReport, getProductSalesReport } from "@/modules/reports/service";
+import { listProducts } from "@/modules/catalog/service";
 import { requirePageActor, type SessionActor } from "@/server/context";
 import { formatMoney, fromCents } from "@/server/money";
 
-type SearchParams = Promise<{ tab?: string; from?: string; to?: string }>;
+type SearchParams = Promise<{ tab?: string; from?: string; to?: string; p?: string | string[] }>;
 
 export default function ReportsPage({ searchParams }: { searchParams: SearchParams }) {
   return (
@@ -41,7 +42,9 @@ function href(tab: ReportTab, from: string, to: string) {
 async function Reports({ searchParams }: { searchParams: SearchParams }) {
   await connection();
   const actor = await requirePageActor("/painel/relatorios");
-  const { tab, from, to } = parseReportParams(await searchParams, actor.timezone);
+  const params = await searchParams;
+  const { tab, from, to } = parseReportParams(params, actor.timezone);
+  const selectedProductIds = Array.isArray(params.p) ? params.p : params.p ? [params.p] : [];
   const presets = periodPresets(actor.timezone);
   const periodLabel = from === to ? formatDateBR(from) : `${formatDateBR(from)} a ${formatDateBR(to)}`;
 
@@ -121,6 +124,9 @@ async function Reports({ searchParams }: { searchParams: SearchParams }) {
       {tab === "produtos" ? <ProductsReport actor={actor} from={from} to={to} /> : null}
       {tab === "caixa" ? <CashReport actor={actor} from={from} to={to} /> : null}
       {tab === "custos" ? <CostsReport actor={actor} from={from} to={to} /> : null}
+      {tab === "por-produto" ? (
+        <ProductDetailReportView actor={actor} from={from} to={to} productIds={selectedProductIds} />
+      ) : null}
     </div>
   );
 }
@@ -395,10 +401,15 @@ function movementTitle(movement: {
   channel: string | null;
 }) {
   if (movement.orderId) {
-    const place =
-      movement.tableName ??
-      movement.customerName ??
-      (movement.channel === "catalog" ? "Catálogo" : movement.channel === "delivery" ? "Delivery" : "Salão");
+    const channelLabel =
+      movement.channel === "catalog"
+        ? "Catálogo"
+        : movement.channel === "delivery"
+          ? "Delivery"
+          : movement.channel === "counter"
+            ? "Balcão"
+            : "Salão";
+    const place = movement.tableName ?? movement.customerName ?? channelLabel;
     return `Venda — ${place}`;
   }
   return movement.description?.trim() || (movement.type === "in" ? "Entrada" : "Saída");
@@ -406,4 +417,110 @@ function movementTitle(movement: {
 
 function methodLabel(method: string | null) {
   return method && isPaymentMethod(method) ? paymentMethodLabels[method] : "pagamento não informado";
+}
+
+async function ProductDetailReportView({
+  actor,
+  from,
+  to,
+  productIds,
+}: ReportProps & { productIds: string[] }) {
+  const [report, allProducts] = await Promise.all([
+    getProductDetailReport(actor, from, to, productIds.length > 0 ? productIds : undefined),
+    listProducts(actor.establishmentId),
+  ]);
+  const { totals } = report;
+
+  return (
+    <>
+      <Panel title="Filtrar produtos" description="Deixe tudo desmarcado para ver todos os produtos vendidos no período.">
+        <form className="flex flex-col gap-3">
+          <input type="hidden" name="tab" value="por-produto" />
+          <input type="hidden" name="from" value={from} />
+          <input type="hidden" name="to" value={to} />
+          <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto rounded-lg border border-outline-variant/30 p-2 sm:grid-cols-2 md:grid-cols-3">
+            {allProducts.map((product) => (
+              <label key={product.id} className="flex items-center gap-1.5 text-body-compact text-on-surface">
+                <input
+                  type="checkbox"
+                  name="p"
+                  value={product.id}
+                  defaultChecked={productIds.includes(product.id)}
+                  className="size-4 rounded border-outline-variant/60"
+                />
+                {product.name}
+              </label>
+            ))}
+          </div>
+          <button
+            type="submit"
+            className="h-9 w-fit rounded-lg bg-primary px-4 text-body-compact font-semibold text-on-primary hover:bg-primary-container"
+          >
+            Aplicar filtro
+          </button>
+        </form>
+      </Panel>
+
+      <section className="grid grid-cols-1 gap-space-md sm:grid-cols-3">
+        <MetricCard label="Unidades vendidas" value={String(totals.quantity)} detail={`${report.rows.length} produtos`} />
+        <MetricCard label="Receita total" value={money(totals.revenueCents)} />
+        <MetricCard label="Custo total" value={money(totals.costCents)} />
+      </section>
+
+      <Panel title="Por produto" description="Pedidos fechados no período, com preço e custo unitário">
+        {report.rows.length === 0 ? (
+          <Empty>Nenhum produto vendido no período (ou nenhum dos selecionados foi vendido).</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-body-compact">
+              <thead>
+                <tr className="border-b border-outline-variant/20 text-label-micro tracking-wider text-outline uppercase">
+                  <th className={th}>Produto</th>
+                  <th className={`${th} text-right`}>Qtd. vendida</th>
+                  <th className={`${th} text-right`}>Preço unit.</th>
+                  <th className={`${th} text-right`}>Custo unit.</th>
+                  <th className={`${th} text-right`}>Receita total</th>
+                  <th className={`${th} text-right`}>Custo total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant/20">
+                {report.rows.map((row) => (
+                  <tr key={row.productId}>
+                    <td className={td}>
+                      <div className="font-medium text-on-surface">{row.productName}</div>
+                      {row.categoryName ? <div className="text-label-micro text-outline">{row.categoryName}</div> : null}
+                      {row.missingCost > 0 ? (
+                        <div className="text-label-micro text-outline">
+                          {row.missingCost === row.quantity ? "Sem preço de custo" : `${units(row.missingCost)} sem custo`}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className={`${td} text-right font-semibold`}>{row.quantity}</td>
+                    <td className={`${td} text-right`}>{money(row.unitPriceCents)}</td>
+                    <td className={`${td} text-right text-outline`}>
+                      {row.unitCostCents === null ? "—" : money(row.unitCostCents)}
+                    </td>
+                    <td className={`${td} text-right`}>{money(row.revenueCents)}</td>
+                    <td className={`${td} text-right font-semibold`}>
+                      {row.unitCostCents === null ? "—" : money(row.totalCostCents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-outline-variant/30 font-semibold">
+                  <td className={td}>Total</td>
+                  <td className={`${td} text-right`}>{totals.quantity}</td>
+                  <td className={td} />
+                  <td className={td} />
+                  <td className={`${td} text-right`}>{money(totals.revenueCents)}</td>
+                  <td className={`${td} text-right`}>{money(totals.costCents)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </Panel>
+    </>
+  );
 }

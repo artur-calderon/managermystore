@@ -4,11 +4,13 @@ import { connection } from "next/server";
 
 import { CancelOrderForm } from "@/components/orders/cancel-order-form";
 import { CloseOrderForm } from "@/components/orders/close-order-form";
+import { CounterSaleForm } from "@/components/orders/counter-sale-form";
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
 import { isPaymentMethod, paymentMethodIcons, paymentMethodLabels, paymentMethods } from "@/lib/payment-methods";
 import { addCashMovementAction } from "@/modules/cash/actions";
 import { listCashMovements } from "@/modules/cash/service";
+import { listProducts } from "@/modules/catalog/service";
 import { listClosableOrders } from "@/modules/orders/service";
 import { formatDateBR, parseReportParams, shiftDate } from "@/modules/reports/period";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
@@ -40,13 +42,14 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
   const { from: day, today } = parseReportParams({ from: params.dia }, actor.timezone);
   const isToday = day === today;
 
-  const [establishment, closable, movements] = await Promise.all([
+  const [establishment, closable, movements, products] = await Promise.all([
     getEstablishmentForActor(actor),
     listClosableOrders(actor.establishmentId),
     listCashMovements(actor, {
       start: zonedStart(day, actor.timezone),
       end: zonedEnd(day, actor.timezone),
     }),
+    listProducts(actor.establishmentId, true),
   ]);
 
   let inflow = 0;
@@ -301,8 +304,22 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
 
           {isToday ? (
             <>
+              <section id="venda-balcao" className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-space-md shadow-sm">
+                <h2 className="text-headline-sm font-semibold text-on-surface">Nova venda (balcão)</h2>
+                <p className="mb-3 text-body-compact text-outline">
+                  Para quem pede no balcão/retirada, sem mesa. Vira um pedido pendente: aparece em Pedidos para a
+                  cozinha preparar e aqui para fechar quando o cliente pagar.
+                </p>
+                <CounterSaleForm
+                  products={products.map((product) => ({ id: product.id, name: product.name, price: product.price }))}
+                />
+              </section>
+
               <section id="entrada" className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-space-md shadow-sm">
-                <h2 className="mb-3 text-headline-sm font-semibold text-on-surface">Entrada</h2>
+                <h2 className="mb-3 text-headline-sm font-semibold text-on-surface">Entrada manual</h2>
+                <p className="mb-3 text-body-compact text-outline">
+                  Para dinheiro que entra sem ser venda de produto (ex.: troco inicial, aporte).
+                </p>
                 <BoundForm action={addCashMovementAction}>
                   <input type="hidden" name="type" value="in" />
                   <input className={fieldClassName} name="amount" placeholder="Valor" required />
@@ -385,5 +402,8 @@ function movementKind(movement: { orderId: string | null; type: string; paymentM
 function placeLabel(order: { tableName: string | null; customerName: string | null; channel: string | null }) {
   if (order.tableName) return order.tableName;
   if (order.customerName) return order.customerName;
-  return order.channel === "catalog" ? "Catálogo" : order.channel === "delivery" ? "Delivery" : "Salão";
+  if (order.channel === "catalog") return "Catálogo";
+  if (order.channel === "delivery") return "Delivery";
+  if (order.channel === "counter") return "Balcão";
+  return "Salão";
 }

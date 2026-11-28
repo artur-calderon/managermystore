@@ -6,8 +6,10 @@ import { useMemo, useState } from "react";
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
 import {
+  cancelItemAction,
   createWaiterOrderAction,
   removeItemAction,
+  swapItemAction,
   upsertItemAction,
 } from "@/modules/orders/actions";
 import { deactivateTableAction, updateTableAction } from "@/modules/tables/actions";
@@ -17,10 +19,13 @@ import { formatMoney } from "@/server/money";
 
 export type FloorItem = {
   id: string;
+  productId: string;
   productName: string;
   detail: string;
   quantity: number;
   unitPrice: string;
+  cancelledAt: string | null;
+  cancelReason: string | null;
 };
 
 export type FloorOrder = {
@@ -249,9 +254,10 @@ function TableDetail({
   // Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, cada um com seu status.
   const mergedItems = [...table.orders]
     .sort((a, b) => a.sequence - b.sequence)
-    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status })));
+    .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status, orderId: order.id })));
   const pendingOrder = table.orders.find((order) => order.status === "pending");
   const total = tableTotal(table);
+  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
 
   return (
     <div className="flex flex-col gap-3">
@@ -288,31 +294,96 @@ function TableDetail({
             {mergedItems.length === 0 ? (
               <li className="py-2 text-body-compact text-outline">Nenhum item</li>
             ) : (
-              mergedItems.map((item) => (
-                <li key={item.id} className="flex items-start justify-between gap-3 py-2">
-                  <span className="text-body-compact text-on-surface">
-                    {item.quantity}x {item.productName}
-                    {item.detail ? <span className="block text-label-regular text-primary">{item.detail}</span> : null}
-                  </span>
-                  <span className="flex items-center gap-2">
-                    <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
-                      {orderStatusLabels[item.status]}
-                    </span>
-                    <span className="text-body-compact font-medium">
-                      {formatMoney(Number(item.unitPrice) * item.quantity)}
-                    </span>
-                    {item.status === "pending" && canUpdateItems && pendingOrder ? (
-                      <BoundForm action={removeItemAction}>
-                        <input type="hidden" name="orderId" value={pendingOrder.id} />
-                        <input type="hidden" name="itemId" value={item.id} />
-                        <button type="submit" className="text-label-micro text-error">
-                          Remover
+              mergedItems.map((item) => {
+                const cancelled = Boolean(item.cancelledAt);
+                return (
+                  <li key={item.id} className="flex flex-col gap-1.5 py-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <span
+                        className={`text-body-compact ${cancelled ? "text-outline line-through" : "text-on-surface"}`}
+                      >
+                        {item.quantity}x {item.productName}
+                        {item.detail ? (
+                          <span className="block text-label-regular text-primary">{item.detail}</span>
+                        ) : null}
+                        {cancelled ? (
+                          <span className="block text-label-micro text-error">
+                            Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
+                          {orderStatusLabels[item.status]}
+                        </span>
+                        <span
+                          className={`text-body-compact font-medium ${cancelled ? "text-outline line-through" : ""}`}
+                        >
+                          {formatMoney(Number(item.unitPrice) * item.quantity)}
+                        </span>
+                        {!cancelled && item.status === "pending" && canUpdateItems && pendingOrder ? (
+                          <BoundForm action={removeItemAction}>
+                            <input type="hidden" name="orderId" value={pendingOrder.id} />
+                            <input type="hidden" name="itemId" value={item.id} />
+                            <button type="submit" className="text-label-micro text-error">
+                              Remover
+                            </button>
+                          </BoundForm>
+                        ) : null}
+                      </span>
+                    </div>
+                    {!cancelled && canCancel ? (
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                          className="text-label-micro font-medium text-primary"
+                        >
+                          Trocar produto
                         </button>
+                        <BoundForm action={cancelItemAction} className="contents">
+                          <input type="hidden" name="orderId" value={item.orderId} />
+                          <input type="hidden" name="itemId" value={item.id} />
+                          <button type="submit" className="text-label-micro font-medium text-error">
+                            Cancelar item
+                          </button>
+                        </BoundForm>
+                      </div>
+                    ) : null}
+                    {swappingItemId === item.id ? (
+                      <BoundForm
+                        action={swapItemAction}
+                        className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+                        onSuccess={() => setSwappingItemId(null)}
+                      >
+                        <input type="hidden" name="orderId" value={item.orderId} />
+                        <input type="hidden" name="itemId" value={item.id} />
+                        <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+                          <option value="">Novo produto</option>
+                          {products.map((product) => (
+                            <option key={product.id} value={product.id}>
+                              {product.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className={`${fieldClassName} w-16`}
+                          name="quantity"
+                          type="number"
+                          min={1}
+                          defaultValue={item.quantity}
+                        />
+                        <SubmitButton
+                          pendingLabel="Trocando…"
+                          className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+                        >
+                          Confirmar troca
+                        </SubmitButton>
                       </BoundForm>
                     ) : null}
-                  </span>
-                </li>
-              ))
+                  </li>
+                );
+              })
             )}
           </ul>
           <div className="flex items-baseline justify-between border-t border-outline-variant/20 pt-2">

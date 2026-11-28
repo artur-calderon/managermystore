@@ -43,10 +43,13 @@ async function Tables() {
       notes: order.notes,
       items: order.items.map((item) => ({
         id: item.id,
+        productId: item.productId,
         productName: itemTitle(item),
         detail: itemDetail(item),
         quantity: item.quantity,
         unitPrice: item.unitPrice,
+        cancelledAt: item.cancelledAt?.toISOString() ?? null,
+        cancelReason: item.cancelReason,
       })),
     });
     ordersByTable.set(order.tableId, current);

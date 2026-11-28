@@ -54,10 +54,13 @@ async function Waiter() {
       createdAt: order.createdAt.toISOString(),
       items: order.items.map((item) => ({
         id: item.id,
+        productId: item.productId,
         productName: item.productName,
         variantName: item.variantName,
         detail: itemDetail(item),
         quantity: item.quantity,
+        cancelledAt: item.cancelledAt?.toISOString() ?? null,
+        cancelReason: item.cancelReason,
       })),
     });
     ordersByTable.set(order.tableId, current);
@@ -99,6 +102,7 @@ async function Waiter() {
       timeZone={actor.timezone}
       canViewOrders={can(actor.role, "orders.view")}
       canClose={can(actor.role, "orders.close")}
+      canCancelItems={can(actor.role, "orders.cancel")}
       panelHref={actor.role === "waiter" ? "/painel/pedidos" : "/painel"}
       showBackToPanel={actor.role !== "waiter"}
     />

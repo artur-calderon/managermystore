@@ -7,9 +7,11 @@ import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/for
 import { Icon } from "@/components/ui/icon";
 import {
   advanceOrderAction,
+  cancelItemAction,
   createWaiterOrderAction,
   dispatchOrderAction,
   removeItemAction,
+  swapItemAction,
   upsertItemAction,
 } from "@/modules/orders/actions";
 import { isPaymentMethod, paymentMethodIcons, paymentMethodLabels } from "@/lib/payment-methods";
@@ -20,12 +22,16 @@ import { CloseOrderForm } from "@/components/orders/close-order-form";
 
 export type BoardItem = {
   id: string;
+  productId: string;
   /** Produto já com a variação (ex.: "Espetinho Completo"). */
   productName: string;
   /** Opções fora do padrão e observação do item. */
   detail: string;
   quantity: number;
   unitPrice: string;
+  /** Preenchido se o item foi cancelado/trocado depois de enviado (fica no histórico). */
+  cancelledAt: string | null;
+  cancelReason: string | null;
 };
 
 export type BoardOrder = {
@@ -33,7 +39,7 @@ export type BoardOrder = {
   /** Número sequencial do pedido (ordem de chegada; menor = mais antigo = prepara primeiro). */
   sequence: number;
   status: "pending" | "preparing" | "ready" | "out_for_delivery" | "closed" | "cancelled";
-  channel: "waiter" | "catalog" | "delivery";
+  channel: "waiter" | "catalog" | "delivery" | "counter";
   tableName: string | null;
   customerName: string | null;
   notes: string | null;
@@ -106,6 +112,7 @@ export function OrdersBoard({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -133,6 +140,7 @@ export function OrdersBoard({
     waiter: orders.filter((order) => order.channel === "waiter").length,
     catalog: orders.filter((order) => order.channel === "catalog").length,
     delivery: orders.filter((order) => order.channel === "delivery").length,
+    counter: orders.filter((order) => order.channel === "counter").length,
   };
 
   return (
@@ -185,6 +193,11 @@ export function OrdersBoard({
           {showDelivery || counts.delivery > 0 ? (
             <FilterButton active={channel === "delivery"} onClick={() => setChannel("delivery")}>
               Delivery ({counts.delivery})
+            </FilterButton>
+          ) : null}
+          {counts.counter > 0 ? (
+            <FilterButton active={channel === "counter"} onClick={() => setChannel("counter")}>
+              Balcão ({counts.counter})
             </FilterButton>
           ) : null}
         </div>
@@ -298,7 +311,7 @@ export function OrdersBoard({
                       }}
                     >
                       <td className="px-3 py-3 font-mono font-semibold text-primary">#{order.sequence}</td>
-                      <td className="px-3 py-3">{order.channel === "waiter" ? "Salão" : "Catálogo"}</td>
+                      <td className="px-3 py-3">{channelLabel(order.channel)}</td>
                       <td className="px-3 py-3 font-medium">{placeLabel(order)}</td>
                       <td className="max-w-xs truncate px-3 py-3 text-on-surface-variant">{summary(order)}</td>
                       <td className="px-3 py-3 font-mono">{ageLabel(order, now, timeZone)}</td>
@@ -372,31 +385,94 @@ export function OrdersBoard({
               {selected.items.length === 0 ? (
                 <li className="px-3 py-3 text-body-compact text-outline">Sem itens</li>
               ) : (
-                selected.items.map((item) => (
-                  <li key={item.id} className="flex items-start justify-between gap-3 px-3 py-2">
-                    <div>
-                      <p className="text-body-compact font-semibold text-on-surface">
-                        {item.quantity}× {item.productName}
-                      </p>
-                      {item.detail ? <p className="text-label-regular text-primary">{item.detail}</p> : null}
-                      <p className="text-label-micro text-outline">{formatMoney(item.unitPrice)}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-body-compact font-semibold">
-                        {formatMoney(Number(item.unitPrice) * item.quantity)}
-                      </span>
-                      {selected.status === "pending" && canUpdateItems ? (
-                        <BoundForm action={removeItemAction}>
+                selected.items.map((item) => {
+                  const cancelled = Boolean(item.cancelledAt);
+                  const orderFinal = selected.status === "closed" || selected.status === "cancelled";
+                  return (
+                    <li key={item.id} className="flex flex-col gap-2 px-3 py-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p
+                            className={`text-body-compact font-semibold ${
+                              cancelled ? "text-outline line-through" : "text-on-surface"
+                            }`}
+                          >
+                            {item.quantity}× {item.productName}
+                          </p>
+                          {item.detail ? <p className="text-label-regular text-primary">{item.detail}</p> : null}
+                          <p className="text-label-micro text-outline">{formatMoney(item.unitPrice)}</p>
+                          {cancelled ? (
+                            <p className="text-label-micro text-error">
+                              Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-body-compact font-semibold ${cancelled ? "text-outline line-through" : ""}`}
+                          >
+                            {formatMoney(Number(item.unitPrice) * item.quantity)}
+                          </span>
+                          {!cancelled && selected.status === "pending" && canUpdateItems ? (
+                            <BoundForm action={removeItemAction}>
+                              <input type="hidden" name="orderId" value={selected.id} />
+                              <input type="hidden" name="itemId" value={item.id} />
+                              <button type="submit" className="text-label-micro text-error">
+                                Remover
+                              </button>
+                            </BoundForm>
+                          ) : null}
+                        </div>
+                      </div>
+                      {!cancelled && !orderFinal && canCancel ? (
+                        <div className="flex items-center gap-3 pl-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                            className="text-label-micro font-medium text-primary"
+                          >
+                            Trocar produto
+                          </button>
+                          <BoundForm action={cancelItemAction} className="contents">
+                            <input type="hidden" name="orderId" value={selected.id} />
+                            <input type="hidden" name="itemId" value={item.id} />
+                            <button type="submit" className="text-label-micro font-medium text-error">
+                              Cancelar item
+                            </button>
+                          </BoundForm>
+                        </div>
+                      ) : null}
+                      {swappingItemId === item.id ? (
+                        <BoundForm
+                          action={swapItemAction}
+                          className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+                          onSuccess={() => setSwappingItemId(null)}
+                        >
                           <input type="hidden" name="orderId" value={selected.id} />
                           <input type="hidden" name="itemId" value={item.id} />
-                          <button type="submit" className="text-label-micro text-error">
-                            Remover
-                          </button>
+                          <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+                            <option value="">Novo produto</option>
+                            {products.map((product) => (
+                              <option key={product.id} value={product.id}>
+                                {product.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className={`${fieldClassName} w-16`}
+                            name="quantity"
+                            type="number"
+                            min={1}
+                            defaultValue={item.quantity}
+                          />
+                          <SubmitButton pendingLabel="Trocando…" className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary">
+                            Confirmar troca
+                          </SubmitButton>
                         </BoundForm>
                       ) : null}
-                    </div>
-                  </li>
-                ))
+                    </li>
+                  );
+                })
               )}
             </ul>
             {selected.delivery && Number(selected.delivery.fee) > 0 ? (
@@ -605,11 +681,25 @@ function viewButton(active: boolean) {
 function placeLabel(order: BoardOrder) {
   if (order.tableName) return order.tableName;
   if (order.customerName) return order.customerName;
-  return order.channel === "catalog" ? "Catálogo" : order.channel === "delivery" ? "Delivery" : "Salão";
+  return channelLabel(order.channel);
+}
+
+function channelLabel(channel: BoardOrder["channel"]) {
+  switch (channel) {
+    case "catalog":
+      return "Catálogo";
+    case "delivery":
+      return "Delivery";
+    case "counter":
+      return "Balcão";
+    default:
+      return "Salão";
+  }
 }
 
 function summary(order: BoardOrder) {
   return order.items
+    .filter((item) => !item.cancelledAt)
     .map((item) => `${item.quantity}x ${item.productName}${item.detail ? ` (${item.detail})` : ""}`)
     .join(", ");
 }
