@@ -163,7 +163,7 @@ async function soldProducts(actor: Actor, period: Period, productIds?: string[],
     .select({
       productId: orderItems.productId,
       productName: sql<string>`max(${products.name})`,
-      categoryId: sql<string | null>`max(${products.categoryId})`,
+      categoryId: sql<string | null>`max(${products.categoryId}::text)`,
       categoryName: sql<string | null>`max(${categories.name})`,
       quantity: sql<number>`sum(${orderItems.quantity})::int`,
       orderCount: sql<number>`count(distinct ${orderItems.orderId})::int`,
