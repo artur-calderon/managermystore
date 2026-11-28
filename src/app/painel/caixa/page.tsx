@@ -4,14 +4,17 @@ import { connection } from "next/server";
 
 import { CancelOrderForm } from "@/components/orders/cancel-order-form";
 import { CloseOrderForm } from "@/components/orders/close-order-form";
-import { CounterSaleForm } from "@/components/orders/counter-sale-form";
+import { CounterSaleModal } from "@/components/orders/counter-sale-modal";
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { Icon } from "@/components/ui/icon";
+import { emptyConfig } from "@/lib/product-config";
 import { isPaymentMethod, paymentMethodIcons, paymentMethodLabels, paymentMethods } from "@/lib/payment-methods";
 import { addCashMovementAction } from "@/modules/cash/actions";
 import { listCashMovements } from "@/modules/cash/service";
-import { listProducts } from "@/modules/catalog/service";
+import { listCategories, listProducts } from "@/modules/catalog/service";
+import { loadProductConfigs } from "@/modules/catalog/variations";
 import { listClosableOrders } from "@/modules/orders/service";
+import { db } from "@/lib/db";
 import { formatDateBR, parseReportParams, shiftDate } from "@/modules/reports/period";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { formatMoney, fromCents, toCents } from "@/server/money";
@@ -42,7 +45,7 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
   const { from: day, today } = parseReportParams({ from: params.dia }, actor.timezone);
   const isToday = day === today;
 
-  const [establishment, closable, movements, products] = await Promise.all([
+  const [establishment, closable, movements, products, categories] = await Promise.all([
     getEstablishmentForActor(actor),
     listClosableOrders(actor.establishmentId),
     listCashMovements(actor, {
@@ -50,7 +53,23 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
       end: zonedEnd(day, actor.timezone),
     }),
     listProducts(actor.establishmentId, true),
+    listCategories(actor.establishmentId),
   ]);
+  const configs = await loadProductConfigs(
+    db,
+    products.map((product) => product.id),
+  );
+  const counterSaleProducts = products.map((product) => ({
+    id: product.id,
+    name: product.name,
+    description: product.description,
+    price: Number(product.price),
+    categoryId: product.categoryId,
+    categoryName: product.categoryName,
+    stockQuantity: product.stockQuantity,
+    isAvailable: product.isAvailable,
+    config: configs.get(product.id) ?? emptyConfig,
+  }));
 
   let inflow = 0;
   let outflow = 0;
@@ -305,14 +324,12 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
           {isToday ? (
             <>
               <section id="venda-balcao" className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-space-md shadow-sm">
-                <h2 className="text-headline-sm font-semibold text-on-surface">Nova venda (balcão)</h2>
+                <h2 className="mb-1 text-headline-sm font-semibold text-on-surface">Venda avulsa</h2>
                 <p className="mb-3 text-body-compact text-outline">
                   Para quem pede no balcão/retirada, sem mesa. Vira um pedido pendente: aparece em Pedidos para a
                   cozinha preparar e aqui para fechar quando o cliente pagar.
                 </p>
-                <CounterSaleForm
-                  products={products.map((product) => ({ id: product.id, name: product.name, price: product.price }))}
-                />
+                <CounterSaleModal products={counterSaleProducts} categories={categories.map((c) => ({ id: c.id, name: c.name }))} />
               </section>
 
               <section id="entrada" className="rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-space-md shadow-sm">

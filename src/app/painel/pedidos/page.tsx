@@ -4,10 +4,13 @@ import { connection } from "next/server";
 
 import { OrdersBoard, type BoardOrder } from "@/components/orders/orders-board";
 import { LiveRefresh } from "@/components/shared/live-refresh";
-import { listProducts } from "@/modules/catalog/service";
+import { emptyConfig } from "@/lib/product-config";
+import { listCategories, listProducts } from "@/modules/catalog/service";
+import { loadProductConfigs } from "@/modules/catalog/variations";
 import { getDeliverySettings } from "@/modules/delivery/service";
 import { listActiveOrders, listOrdersWithItems } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
+import { db } from "@/lib/db";
 import { can } from "@/server/authorization";
 import { requirePageActor } from "@/server/context";
 
@@ -24,13 +27,18 @@ async function Orders() {
   const actor = await requirePageActor("/painel/pedidos");
   // O garçom lança pedidos pelo modo garçom; aqui ele apenas acompanha.
   const viewOnly = actor.role === "waiter";
-  const [tables, products, active, closed, delivery] = await Promise.all([
+  const [tables, products, categories, active, closed, delivery] = await Promise.all([
     listTables(actor.establishmentId),
     listProducts(actor.establishmentId, true),
+    listCategories(actor.establishmentId),
     listActiveOrders(actor.establishmentId),
     listOrdersWithItems(actor.establishmentId, ["closed"], 12),
     getDeliverySettings(actor.establishmentId),
   ]);
+  const configs = await loadProductConfigs(
+    db,
+    products.map((product) => product.id),
+  );
 
   const orders = [...active, ...closed].map(toBoardOrder);
 
@@ -41,6 +49,18 @@ async function Orders() {
         orders={orders}
         tables={tables.filter((table) => !table.deletedAt).map((table) => ({ id: table.id, name: table.name }))}
         products={products.map((product) => ({ id: product.id, name: product.name }))}
+        counterSaleProducts={products.map((product) => ({
+          id: product.id,
+          name: product.name,
+          description: product.description,
+          price: Number(product.price),
+          categoryId: product.categoryId,
+          categoryName: product.categoryName,
+          stockQuantity: product.stockQuantity,
+          isAvailable: product.isAvailable,
+          config: configs.get(product.id) ?? emptyConfig,
+        }))}
+        categories={categories.map((category) => ({ id: category.id, name: category.name }))}
         now={new Date().toISOString()}
         timeZone={actor.timezone}
         canCreate={!viewOnly && can(actor.role, "orders.create")}
@@ -48,6 +68,7 @@ async function Orders() {
         canKitchen={can(actor.role, "orders.kitchen")}
         canClose={can(actor.role, "orders.close")}
         canCancel={can(actor.role, "orders.cancel")}
+        canCounterSale={can(actor.role, "cash.manage")}
         deliveryEnabled={delivery.enabled}
       />
     </>

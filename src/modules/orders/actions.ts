@@ -115,7 +115,13 @@ export async function swapItemAction(_state: ActionState, formData: FormData): P
 }
 
 export async function createCounterOrderAction(input: {
-  items: { productId: string; quantity: number }[];
+  items: {
+    productId: string;
+    quantity: number;
+    variantId?: string | null;
+    optionIds?: string[];
+    note?: string;
+  }[];
   paymentMethod: string;
   customerName?: string;
 }): Promise<{ error?: string; success?: string; orderId?: string }> {
@@ -128,7 +134,14 @@ export async function createCounterOrderAction(input: {
       return { error: "Inclua ao menos um produto." };
     }
     const order = await createCounterOrder(actor, {
-      items: input.items,
+      // A observação de cada item fica no próprio item (aparece junto dele na cozinha).
+      items: input.items.map(({ productId, quantity, variantId, optionIds, note }) => ({
+        productId,
+        quantity,
+        variantId,
+        optionIds,
+        notes: note,
+      })),
       paymentMethod: input.paymentMethod,
       customerName: input.customerName,
     });

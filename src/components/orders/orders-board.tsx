@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
+import { CounterSaleModal, type CounterSaleProduct } from "@/components/orders/counter-sale-modal";
 import { Icon } from "@/components/ui/icon";
 import {
   advanceOrderAction,
@@ -81,6 +82,8 @@ export function OrdersBoard({
   orders,
   tables,
   products,
+  counterSaleProducts,
+  categories,
   now,
   timeZone,
   canCreate,
@@ -88,11 +91,15 @@ export function OrdersBoard({
   canKitchen,
   canClose,
   canCancel,
+  canCounterSale,
   deliveryEnabled = false,
 }: {
   orders: BoardOrder[];
   tables: Option[];
   products: Option[];
+  /** Produtos com variações/opções, para a venda avulsa (balcão). */
+  counterSaleProducts: CounterSaleProduct[];
+  categories: Option[];
   now: string;
   timeZone: string;
   canCreate: boolean;
@@ -100,6 +107,8 @@ export function OrdersBoard({
   canKitchen: boolean;
   canClose: boolean;
   canCancel: boolean;
+  /** Quem pode registrar venda avulsa (balcão), igual ao Caixa. */
+  canCounterSale: boolean;
   deliveryEnabled?: boolean;
 }) {
   const [view, setView] = useState<"kanban" | "list">("kanban");
@@ -163,6 +172,7 @@ export function OrdersBoard({
               Lista
             </button>
           </div>
+          {canCounterSale ? <CounterSaleModal products={counterSaleProducts} categories={categories} /> : null}
           {canCreate ? (
             <button
               type="button"
