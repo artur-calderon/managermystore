@@ -5,7 +5,7 @@ export const reportTabLabels: Record<ReportTab, string> = {
   produtos: "Mais vendidos",
   caixa: "Entradas e saídas",
   custos: "Custos",
-  "por-produto": "Por produto",
+  "por-produto": "Por produto/categoria",
 };
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;

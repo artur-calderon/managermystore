@@ -252,6 +252,84 @@ export async function getProductDetailReport(actor: Actor, from: string, to: str
   };
 }
 
+/**
+ * Itens vendidos (pedidos fechados) no período, agrupados por categoria (soma de todos os produtos
+ * dela). `categoryIds`, se informado, restringe às categorias escolhidas.
+ */
+async function soldCategories(actor: Actor, period: Period, categoryIds?: string[]) {
+  const unitCost = sql`coalesce(${orderItems.unitCost}, ${products.costPrice})`;
+
+  const rows = await db
+    .select({
+      categoryId: products.categoryId,
+      categoryName: sql<string>`max(${categories.name})`,
+      productCount: sql<number>`count(distinct ${orderItems.productId})::int`,
+      quantity: sql<number>`sum(${orderItems.quantity})::int`,
+      orderCount: sql<number>`count(distinct ${orderItems.orderId})::int`,
+      revenue: sql<string>`sum(${orderItems.quantity} * ${orderItems.unitPrice})::text`,
+      costedQuantity: sql<number>`coalesce(sum(${orderItems.quantity}) filter (where ${unitCost} is not null), 0)::int`,
+      totalCost: sql<string>`coalesce(sum(${orderItems.quantity} * ${unitCost}), 0)::text`,
+    })
+    .from(orderItems)
+    .innerJoin(
+      orders,
+      and(eq(orders.id, orderItems.orderId), eq(orders.establishmentId, orderItems.establishmentId)),
+    )
+    .innerJoin(
+      products,
+      and(eq(products.id, orderItems.productId), eq(products.establishmentId, orderItems.establishmentId)),
+    )
+    .innerJoin(
+      categories,
+      and(eq(categories.id, products.categoryId), eq(categories.establishmentId, products.establishmentId)),
+    )
+    .where(
+      and(
+        soldItemsInPeriod(actor, period),
+        categoryIds && categoryIds.length > 0 ? inArray(products.categoryId, categoryIds) : undefined,
+      ),
+    )
+    .groupBy(products.categoryId)
+    .orderBy(sql`sum(${orderItems.quantity}) desc`);
+
+  return rows.map((row) => {
+    const revenue = toCents(row.revenue);
+    const totalCost = toCents(row.totalCost);
+    const costed = row.costedQuantity;
+    return {
+      ...row,
+      revenueCents: revenue,
+      totalCostCents: totalCost,
+      // Custo médio por unidade entre as unidades que têm custo (misturando todos os produtos da categoria).
+      unitCostCents: costed > 0 ? Math.round(totalCost / costed) : null,
+      missingCost: row.quantity - costed,
+      unitPriceCents: row.quantity > 0 ? Math.round(revenue / row.quantity) : 0,
+    };
+  });
+}
+
+export type CategorySalesRow = Awaited<ReturnType<typeof soldCategories>>[number];
+
+/**
+ * Relatório por categoria: soma de todos os produtos de cada categoria (quantidade, preço/custo
+ * unitário médio, totais de venda e custo). `categoryIds`, se informado, restringe às escolhidas.
+ */
+export async function getCategoryDetailReport(actor: Actor, from: string, to: string, categoryIds?: string[]) {
+  const period = await resolvePeriod(actor, from, to);
+  const rows = await soldCategories(actor, period, categoryIds);
+
+  const totals = rows.reduce(
+    (acc, row) => ({
+      quantity: acc.quantity + row.quantity,
+      revenueCents: acc.revenueCents + row.revenueCents,
+      costCents: acc.costCents + row.totalCostCents,
+    }),
+    { quantity: 0, revenueCents: 0, costCents: 0 },
+  );
+
+  return { rows, totals };
+}
+
 export async function getCostReport(actor: Actor, from: string, to: string) {
   const period = await resolvePeriod(actor, from, to);
   const rows = await soldProducts(actor, period);
