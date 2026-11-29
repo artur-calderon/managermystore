@@ -8,7 +8,7 @@ import { LiveRefresh } from "@/components/shared/live-refresh";
 import { CloseTableForm } from "@/components/orders/close-table-form";
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
-import { itemTitle } from "@/lib/order-item-options";
+import { groupOrderItems, itemTitle } from "@/lib/order-item-options";
 import { evaluateSelection, hasChoices, selectionKey, type ProductConfig } from "@/lib/product-config";
 import { cancelItemAction, sendWaiterOrderAction, swapItemAction } from "@/modules/orders/actions";
 import { logoutAction } from "@/modules/tenancy/actions";
@@ -1002,6 +1002,9 @@ function ComandaView({
   const sentItems = [...table.orders]
     .sort((a, b) => a.sequence - b.sequence)
     .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status, orderId: order.id })));
+  // Itens iguais (mesmo produto/variação/opções, mesmo status) lançados em rodadas diferentes
+  // aparecem juntos numa única linha, com a quantidade somada.
+  const sentGroups = groupOrderItems(sentItems.map((item) => ({ ...item, title: itemTitle(item) })));
   const startedAt = occupied
     ? new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone }).format(
         new Date(table.orders[0].createdAt),
@@ -1067,61 +1070,64 @@ function ComandaView({
             </span>
             <span className="text-metric-table font-semibold text-on-surface">{formatMoney(sentTotal)}</span>
           </div>
-          {/* Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, cada um com seu status. */}
+          {/* Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, agrupados por tipo, cada um com seu status. */}
           <ul className="flex flex-col gap-1.5">
-            {sentItems.length === 0 ? (
+            {sentGroups.length === 0 ? (
               <li className="rounded-lg bg-surface-container-lowest px-2.5 py-2 text-label-regular text-on-surface-variant">
                 Sem itens
               </li>
             ) : (
-              sentItems.map((item) => {
-                const cancelled = Boolean(item.cancelledAt);
+              sentGroups.map((group) => {
+                const first = group.items[0];
+                // As ações agem sobre o lançamento mais recente do grupo.
+                const actionItem = group.items[group.items.length - 1];
+                const cancelled = Boolean(first.cancelledAt);
                 return (
-                  <li key={item.id} className="flex flex-col gap-1 rounded-lg bg-surface-container-lowest px-2.5 py-2">
+                  <li key={group.key} className="flex flex-col gap-1 rounded-lg bg-surface-container-lowest px-2.5 py-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 text-label-regular text-on-surface-variant">
                         <span className={cancelled ? "text-outline line-through" : "text-on-surface"}>
-                          {item.quantity}× {itemTitle(item)}
+                          {group.quantity}× {first.title}
                         </span>
-                        {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
+                        {first.detail ? <span className="block truncate text-label-micro">{first.detail}</span> : null}
                         {cancelled ? (
                           <span className="block text-label-micro text-error">
-                            Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                            Cancelado{first.cancelReason ? ` · ${first.cancelReason}` : ""}
                           </span>
                         ) : null}
                       </div>
                       <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[item.status]}`}
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[first.status]}`}
                       >
-                        {statusLabels[item.status]}
+                        {statusLabels[first.status]}
                       </span>
                     </div>
                     {!cancelled && canCancelItems ? (
                       <div className="flex items-center gap-3 pl-0.5">
                         <button
                           type="button"
-                          onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                          onClick={() => setSwappingItemId(swappingItemId === actionItem.id ? null : actionItem.id)}
                           className="text-label-micro font-medium text-primary"
                         >
                           Trocar produto
                         </button>
                         <BoundForm action={cancelItemAction} className="contents">
-                          <input type="hidden" name="orderId" value={item.orderId} />
-                          <input type="hidden" name="itemId" value={item.id} />
+                          <input type="hidden" name="orderId" value={actionItem.orderId} />
+                          <input type="hidden" name="itemId" value={actionItem.id} />
                           <button type="submit" className="text-label-micro font-medium text-error">
                             Cancelar item
                           </button>
                         </BoundForm>
                       </div>
                     ) : null}
-                    {swappingItemId === item.id ? (
+                    {swappingItemId === actionItem.id ? (
                       <BoundForm
                         action={swapItemAction}
                         className="flex flex-wrap items-center gap-1.5 pt-1"
                         onSuccess={() => setSwappingItemId(null)}
                       >
-                        <input type="hidden" name="orderId" value={item.orderId} />
-                        <input type="hidden" name="itemId" value={item.id} />
+                        <input type="hidden" name="orderId" value={actionItem.orderId} />
+                        <input type="hidden" name="itemId" value={actionItem.id} />
                         <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
                           <option value="">Novo produto</option>
                           {products.map((product) => (
@@ -1135,7 +1141,7 @@ function ComandaView({
                           name="quantity"
                           type="number"
                           min={1}
-                          defaultValue={item.quantity}
+                          defaultValue={actionItem.quantity}
                         />
                         <SubmitButton
                           pendingLabel="Trocando…"

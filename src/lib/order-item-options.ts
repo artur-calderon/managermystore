@@ -30,3 +30,41 @@ export function describeItemOptions(options: readonly OrderItemOption[]) {
   const added = options.filter((option) => option.kind === "added").map((option) => option.name);
   return [...removed, ...added].join(", ");
 }
+
+export type GroupedOrderItem<T> = { key: string; quantity: number; items: T[] };
+
+/**
+ * Agrupa itens da comanda que são do mesmo tipo (mesmo produto + variação/opções + observação,
+ * no mesmo status), somando a quantidade — evita repetir "2× Budweiser" várias vezes quando o
+ * mesmo item foi lançado em rodadas diferentes. Itens cancelados nunca se juntam a outros (cada
+ * cancelamento/troca fica visível por si só). As ações (cancelar/trocar) do grupo agem sobre o
+ * lançamento mais recente dele.
+ */
+export function groupOrderItems<
+  T extends {
+    id: string;
+    productId: string;
+    title: string;
+    detail: string;
+    quantity: number;
+    status: string;
+    cancelledAt: string | null;
+  },
+>(items: T[]): GroupedOrderItem<T>[] {
+  const groups: GroupedOrderItem<T>[] = [];
+  const index = new Map<string, number>();
+  for (const item of items) {
+    const key = item.cancelledAt
+      ? `cancelado:${item.id}`
+      : `${item.productId}|${item.title}|${item.detail}|${item.status}`;
+    const existing = index.get(key);
+    if (existing === undefined) {
+      index.set(key, groups.length);
+      groups.push({ key, quantity: item.quantity, items: [item] });
+    } else {
+      groups[existing].quantity += item.quantity;
+      groups[existing].items.push(item);
+    }
+  }
+  return groups;
+}

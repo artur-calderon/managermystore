@@ -13,6 +13,7 @@ import {
   upsertItemAction,
 } from "@/modules/orders/actions";
 import { deactivateTableAction, updateTableAction } from "@/modules/tables/actions";
+import { groupOrderItems } from "@/lib/order-item-options";
 import { CancelOrderForm } from "@/components/orders/cancel-order-form";
 import { CloseTableForm } from "@/components/orders/close-table-form";
 import { formatMoney } from "@/server/money";
@@ -255,6 +256,9 @@ function TableDetail({
   const mergedItems = [...table.orders]
     .sort((a, b) => a.sequence - b.sequence)
     .flatMap((order) => order.items.map((item) => ({ ...item, status: order.status, orderId: order.id })));
+  // Itens iguais (mesmo produto/variação/opções, mesmo status) lançados em rodadas diferentes
+  // aparecem juntos numa única linha, com a quantidade somada.
+  const mergedGroups = groupOrderItems(mergedItems.map((item) => ({ ...item, title: item.productName })));
   const pendingOrder = table.orders.find((order) => order.status === "pending");
   const total = tableTotal(table);
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
@@ -291,40 +295,47 @@ function TableDetail({
       {table.orders.length > 0 ? (
         <section className="flex flex-col gap-2">
           <ul className="max-h-72 divide-y divide-outline-variant/20 overflow-y-auto">
-            {mergedItems.length === 0 ? (
+            {mergedGroups.length === 0 ? (
               <li className="py-2 text-body-compact text-outline">Nenhum item</li>
             ) : (
-              mergedItems.map((item) => {
-                const cancelled = Boolean(item.cancelledAt);
+              mergedGroups.map((group) => {
+                const first = group.items[0];
+                // As ações agem sobre o lançamento mais recente do grupo.
+                const actionItem = group.items[group.items.length - 1];
+                const cancelled = Boolean(first.cancelledAt);
+                const groupTotal = group.items.reduce(
+                  (sum, item) => sum + Number(item.unitPrice) * item.quantity,
+                  0,
+                );
                 return (
-                  <li key={item.id} className="flex flex-col gap-1.5 py-2">
+                  <li key={group.key} className="flex flex-col gap-1.5 py-2">
                     <div className="flex items-start justify-between gap-3">
                       <span
                         className={`text-body-compact ${cancelled ? "text-outline line-through" : "text-on-surface"}`}
                       >
-                        {item.quantity}x {item.productName}
-                        {item.detail ? (
-                          <span className="block text-label-regular text-primary">{item.detail}</span>
+                        {group.quantity}x {first.title}
+                        {first.detail ? (
+                          <span className="block text-label-regular text-primary">{first.detail}</span>
                         ) : null}
                         {cancelled ? (
                           <span className="block text-label-micro text-error">
-                            Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                            Cancelado{first.cancelReason ? ` · ${first.cancelReason}` : ""}
                           </span>
                         ) : null}
                       </span>
                       <span className="flex items-center gap-2">
                         <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
-                          {orderStatusLabels[item.status]}
+                          {orderStatusLabels[first.status]}
                         </span>
                         <span
                           className={`text-body-compact font-medium ${cancelled ? "text-outline line-through" : ""}`}
                         >
-                          {formatMoney(Number(item.unitPrice) * item.quantity)}
+                          {formatMoney(groupTotal)}
                         </span>
-                        {!cancelled && item.status === "pending" && canUpdateItems && pendingOrder ? (
+                        {!cancelled && first.status === "pending" && canUpdateItems && pendingOrder ? (
                           <BoundForm action={removeItemAction}>
                             <input type="hidden" name="orderId" value={pendingOrder.id} />
-                            <input type="hidden" name="itemId" value={item.id} />
+                            <input type="hidden" name="itemId" value={actionItem.id} />
                             <button type="submit" className="text-label-micro text-error">
                               Remover
                             </button>
@@ -336,28 +347,28 @@ function TableDetail({
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                          onClick={() => setSwappingItemId(swappingItemId === actionItem.id ? null : actionItem.id)}
                           className="text-label-micro font-medium text-primary"
                         >
                           Trocar produto
                         </button>
                         <BoundForm action={cancelItemAction} className="contents">
-                          <input type="hidden" name="orderId" value={item.orderId} />
-                          <input type="hidden" name="itemId" value={item.id} />
+                          <input type="hidden" name="orderId" value={actionItem.orderId} />
+                          <input type="hidden" name="itemId" value={actionItem.id} />
                           <button type="submit" className="text-label-micro font-medium text-error">
                             Cancelar item
                           </button>
                         </BoundForm>
                       </div>
                     ) : null}
-                    {swappingItemId === item.id ? (
+                    {swappingItemId === actionItem.id ? (
                       <BoundForm
                         action={swapItemAction}
                         className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
                         onSuccess={() => setSwappingItemId(null)}
                       >
-                        <input type="hidden" name="orderId" value={item.orderId} />
-                        <input type="hidden" name="itemId" value={item.id} />
+                        <input type="hidden" name="orderId" value={actionItem.orderId} />
+                        <input type="hidden" name="itemId" value={actionItem.id} />
                         <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
                           <option value="">Novo produto</option>
                           {products.map((product) => (
@@ -371,7 +382,7 @@ function TableDetail({
                           name="quantity"
                           type="number"
                           min={1}
-                          defaultValue={item.quantity}
+                          defaultValue={actionItem.quantity}
                         />
                         <SubmitButton
                           pendingLabel="Trocando…"
