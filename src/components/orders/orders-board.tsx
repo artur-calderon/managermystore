@@ -46,6 +46,8 @@ export type BoardOrder = {
   notes: string | null;
   totalAmount: string;
   createdAt: string;
+  /** Forma de pagamento já escolhida na criação (balcão/delivery), usada como padrão ao fechar. */
+  paymentMethod: string | null;
   delivery: BoardDelivery | null;
   items: BoardItem[];
 };
@@ -519,7 +521,7 @@ export function OrdersBoard({
                   orderId={selected.id}
                   total={selected.totalAmount}
                   place={placeLabel(selected)}
-                  defaultMethod={selected.delivery?.paymentMethod}
+                  defaultMethod={selected.paymentMethod}
                   onSuccess={() => setSelectedId(null)}
                 />
               </div>

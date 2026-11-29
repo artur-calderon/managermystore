@@ -86,6 +86,7 @@ function toBoardOrder(order: Awaited<ReturnType<typeof listActiveOrders>>[number
     notes: order.notes,
     totalAmount: order.totalAmount,
     createdAt: order.createdAt.toISOString(),
+    paymentMethod: order.paymentMethod,
     delivery:
       order.channel === "delivery"
         ? {
