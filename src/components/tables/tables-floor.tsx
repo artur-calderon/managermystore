@@ -25,6 +25,7 @@ export type FloorItem = {
   detail: string;
   quantity: number;
   unitPrice: string;
+  createdAt: string;
   cancelledAt: string | null;
   cancelReason: string | null;
 };
@@ -62,6 +63,8 @@ export function TablesFloor({
   canUpdateItems,
   canClose,
   canCancel,
+  now,
+  timeZone,
 }: {
   tables: FloorTable[];
   products: ProductOption[];
@@ -71,6 +74,8 @@ export function TablesFloor({
   canUpdateItems: boolean;
   canClose: boolean;
   canCancel: boolean;
+  now: string;
+  timeZone: string;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "occupied" | "free">("all");
@@ -224,6 +229,8 @@ export function TablesFloor({
               canUpdateItems={canUpdateItems}
               canClose={canClose}
               canCancel={canCancel}
+              now={now}
+              timeZone={timeZone}
             />
           ) : (
             <p className="text-body-compact text-outline">Selecione uma mesa para ver a comanda.</p>
@@ -242,6 +249,8 @@ function TableDetail({
   canUpdateItems,
   canClose,
   canCancel,
+  now,
+  timeZone,
 }: {
   table: FloorTable;
   products: ProductOption[];
@@ -250,6 +259,8 @@ function TableDetail({
   canUpdateItems: boolean;
   canClose: boolean;
   canCancel: boolean;
+  now: string;
+  timeZone: string;
 }) {
   const tone = tableTone(table);
   // Comanda única da mesa: os itens de todas as rodadas enviadas aparecem juntos, cada um com seu status.
@@ -262,6 +273,111 @@ function TableDetail({
   const pendingOrder = table.orders.find((order) => order.status === "pending");
   const total = tableTotal(table);
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+
+  /** "22:11 · há 8 min" — hora do lançamento e tempo decorrido. */
+  function formatAddedAt(createdAt: string) {
+    const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone }).format(
+      new Date(createdAt),
+    );
+    const elapsed = Math.max(0, Math.floor((Date.parse(now) - Date.parse(createdAt)) / 60000));
+    const ago = elapsed < 1 ? "agora" : elapsed < 60 ? `há ${elapsed} min` : `há ${Math.floor(elapsed / 60)}h`;
+    return `${clock} · ${ago}`;
+  }
+
+  /** Uma linha de um lançamento (dentro de um grupo expandido, ou sozinho): hora, status e suas próprias ações. */
+  function renderMergedItem(item: (typeof mergedGroups)[number]["items"][number]) {
+    const cancelled = Boolean(item.cancelledAt);
+    return (
+      <div key={item.id} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+        <div className="flex items-start justify-between gap-3">
+          <span className={`text-body-compact ${cancelled ? "text-outline line-through" : "text-on-surface"}`}>
+            {item.quantity}x {item.title}
+            {item.detail ? (
+              <span className="block text-label-regular text-primary">{item.detail}</span>
+            ) : null}
+            <span className="block text-label-micro text-outline">{formatAddedAt(item.createdAt)}</span>
+            {cancelled ? (
+              <span className="block text-label-micro text-error">
+                Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+              </span>
+            ) : null}
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
+              {orderStatusLabels[item.status]}
+            </span>
+            <span className={`text-body-compact font-medium ${cancelled ? "text-outline line-through" : ""}`}>
+              {formatMoney(Number(item.unitPrice) * item.quantity)}
+            </span>
+            {!cancelled && item.status === "pending" && canUpdateItems && pendingOrder ? (
+              <BoundForm action={removeItemAction}>
+                <input type="hidden" name="orderId" value={pendingOrder.id} />
+                <input type="hidden" name="itemId" value={item.id} />
+                <button
+                  type="submit"
+                  className="h-7 rounded-lg bg-error/10 px-2.5 text-label-micro font-medium text-error"
+                >
+                  Remover
+                </button>
+              </BoundForm>
+            ) : null}
+          </span>
+        </div>
+        {!cancelled && canCancel ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+              className="h-7 rounded-lg bg-primary/10 px-2.5 text-label-micro font-medium text-primary"
+            >
+              Trocar produto
+            </button>
+            <BoundForm action={cancelItemAction} className="contents">
+              <input type="hidden" name="orderId" value={item.orderId} />
+              <input type="hidden" name="itemId" value={item.id} />
+              <button
+                type="submit"
+                className="h-7 rounded-lg bg-error/10 px-2.5 text-label-micro font-medium text-error"
+              >
+                Cancelar item
+              </button>
+            </BoundForm>
+          </div>
+        ) : null}
+        {swappingItemId === item.id ? (
+          <BoundForm
+            action={swapItemAction}
+            className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+            onSuccess={() => setSwappingItemId(null)}
+          >
+            <input type="hidden" name="orderId" value={item.orderId} />
+            <input type="hidden" name="itemId" value={item.id} />
+            <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+              <option value="">Novo produto</option>
+              {products.map((product) => (
+                <option key={product.id} value={product.id}>
+                  {product.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className={`${fieldClassName} w-16`}
+              name="quantity"
+              type="number"
+              min={1}
+              defaultValue={item.quantity}
+            />
+            <SubmitButton
+              pendingLabel="Trocando…"
+              className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+            >
+              Confirmar troca
+            </SubmitButton>
+          </BoundForm>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -300,98 +416,55 @@ function TableDetail({
             ) : (
               mergedGroups.map((group) => {
                 const first = group.items[0];
-                // As ações agem sobre o lançamento mais recente do grupo.
-                const actionItem = group.items[group.items.length - 1];
+                // Agrupado (mais de um lançamento igual) vira um menu que expande mostrando cada
+                // lançamento separado, do mais recente pro mais antigo, cada um com suas ações.
+                if (group.items.length === 1) {
+                  return (
+                    <li key={group.key} className="py-0">
+                      {renderMergedItem(first)}
+                    </li>
+                  );
+                }
                 const cancelled = Boolean(first.cancelledAt);
                 const groupTotal = group.items.reduce(
                   (sum, item) => sum + Number(item.unitPrice) * item.quantity,
                   0,
                 );
+                const mostRecent = group.items[group.items.length - 1];
                 return (
-                  <li key={group.key} className="flex flex-col gap-1.5 py-2">
-                    <div className="flex items-start justify-between gap-3">
-                      <span
-                        className={`text-body-compact ${cancelled ? "text-outline line-through" : "text-on-surface"}`}
-                      >
-                        {group.quantity}x {first.title}
-                        {first.detail ? (
-                          <span className="block text-label-regular text-primary">{first.detail}</span>
-                        ) : null}
-                        {cancelled ? (
-                          <span className="block text-label-micro text-error">
-                            Cancelado{first.cancelReason ? ` · ${first.cancelReason}` : ""}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="flex items-center gap-2">
-                        <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
-                          {orderStatusLabels[first.status]}
-                        </span>
+                  <li key={group.key} className="py-2">
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none items-start justify-between gap-3">
                         <span
-                          className={`text-body-compact font-medium ${cancelled ? "text-outline line-through" : ""}`}
+                          className={`text-body-compact ${cancelled ? "text-outline line-through" : "text-on-surface"}`}
                         >
-                          {formatMoney(groupTotal)}
+                          {group.quantity}x {first.title}
+                          {first.detail ? (
+                            <span className="block text-label-regular text-primary">{first.detail}</span>
+                          ) : null}
+                          <span className="block text-label-micro text-outline">
+                            {group.items.length} lançamentos · último {formatAddedAt(mostRecent.createdAt)}
+                          </span>
                         </span>
-                        {!cancelled && first.status === "pending" && canUpdateItems && pendingOrder ? (
-                          <BoundForm action={removeItemAction}>
-                            <input type="hidden" name="orderId" value={pendingOrder.id} />
-                            <input type="hidden" name="itemId" value={actionItem.id} />
-                            <button type="submit" className="text-label-micro text-error">
-                              Remover
-                            </button>
-                          </BoundForm>
-                        ) : null}
-                      </span>
-                    </div>
-                    {!cancelled && canCancel ? (
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setSwappingItemId(swappingItemId === actionItem.id ? null : actionItem.id)}
-                          className="text-label-micro font-medium text-primary"
-                        >
-                          Trocar produto
-                        </button>
-                        <BoundForm action={cancelItemAction} className="contents">
-                          <input type="hidden" name="orderId" value={actionItem.orderId} />
-                          <input type="hidden" name="itemId" value={actionItem.id} />
-                          <button type="submit" className="text-label-micro font-medium text-error">
-                            Cancelar item
-                          </button>
-                        </BoundForm>
+                        <span className="flex items-center gap-2">
+                          <span className="rounded-full bg-surface-container-high px-1.5 py-0.5 text-label-micro text-outline">
+                            {orderStatusLabels[first.status]}
+                          </span>
+                          <span
+                            className={`text-body-compact font-medium ${cancelled ? "text-outline line-through" : ""}`}
+                          >
+                            {formatMoney(groupTotal)}
+                          </span>
+                          <Icon
+                            name="expand_more"
+                            className="text-outline transition-transform group-open:rotate-180"
+                          />
+                        </span>
+                      </summary>
+                      <div className="mt-1 flex flex-col divide-y divide-outline-variant/20 border-t border-outline-variant/20">
+                        {[...group.items].reverse().map((item) => renderMergedItem(item))}
                       </div>
-                    ) : null}
-                    {swappingItemId === actionItem.id ? (
-                      <BoundForm
-                        action={swapItemAction}
-                        className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
-                        onSuccess={() => setSwappingItemId(null)}
-                      >
-                        <input type="hidden" name="orderId" value={actionItem.orderId} />
-                        <input type="hidden" name="itemId" value={actionItem.id} />
-                        <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-                          <option value="">Novo produto</option>
-                          {products.map((product) => (
-                            <option key={product.id} value={product.id}>
-                              {product.name}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          className={`${fieldClassName} w-16`}
-                          name="quantity"
-                          type="number"
-                          min={1}
-                          defaultValue={actionItem.quantity}
-                        />
-                        <SubmitButton
-                          pendingLabel="Trocando…"
-                          className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
-                        >
-                          Confirmar troca
-                        </SubmitButton>
-                      </BoundForm>
-                    ) : null}
+                    </details>
                   </li>
                 );
               })

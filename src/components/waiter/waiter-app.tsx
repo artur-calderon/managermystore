@@ -36,6 +36,7 @@ export type WaiterTable = {
       variantName: string | null;
       detail: string;
       quantity: number;
+      createdAt: string;
       cancelledAt: string | null;
       cancelReason: string | null;
     }[];
@@ -1020,6 +1021,94 @@ function ComandaView({
     onNotes(notes.trim() ? `${notes.trim()} • ${text}` : text);
   }
 
+  /** "22:11 · há 8 min" — hora do lançamento e tempo decorrido. */
+  function formatAddedAt(createdAt: string) {
+    const clock = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone }).format(
+      new Date(createdAt),
+    );
+    const elapsed = Math.max(0, Math.floor((Date.parse(now) - Date.parse(createdAt)) / 60000));
+    const ago = elapsed < 1 ? "agora" : elapsed < 60 ? `há ${elapsed} min` : `há ${Math.floor(elapsed / 60)}h`;
+    return `${clock} · ${ago}`;
+  }
+
+  /** Uma linha de um lançamento (dentro de um grupo expandido, ou sozinho): hora, status e suas próprias ações. */
+  function renderSentItem(item: (typeof sentGroups)[number]["items"][number]) {
+    const cancelled = Boolean(item.cancelledAt);
+    return (
+      <div key={item.id} className="flex flex-col gap-1 py-1.5 first:pt-0 last:pb-0">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 text-label-regular text-on-surface-variant">
+            <span className={cancelled ? "text-outline line-through" : "text-on-surface"}>
+              {item.quantity}× {item.title}
+            </span>
+            {item.detail ? <span className="block truncate text-label-micro">{item.detail}</span> : null}
+            <span className="block text-label-micro text-outline">{formatAddedAt(item.createdAt)}</span>
+            {cancelled ? (
+              <span className="block text-label-micro text-error">
+                Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+              </span>
+            ) : null}
+          </div>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[item.status]}`}>
+            {statusLabels[item.status]}
+          </span>
+        </div>
+        {!cancelled && canCancelItems ? (
+          <div className="flex items-center gap-2 pl-0.5">
+            <button
+              type="button"
+              onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+              className="h-7 rounded-lg bg-primary/10 px-2.5 text-label-micro font-medium text-primary"
+            >
+              Trocar produto
+            </button>
+            <BoundForm action={cancelItemAction} className="contents">
+              <input type="hidden" name="orderId" value={item.orderId} />
+              <input type="hidden" name="itemId" value={item.id} />
+              <button
+                type="submit"
+                className="h-7 rounded-lg bg-error/10 px-2.5 text-label-micro font-medium text-error"
+              >
+                Cancelar item
+              </button>
+            </BoundForm>
+          </div>
+        ) : null}
+        {swappingItemId === item.id ? (
+          <BoundForm
+            action={swapItemAction}
+            className="flex flex-wrap items-center gap-1.5 pt-1"
+            onSuccess={() => setSwappingItemId(null)}
+          >
+            <input type="hidden" name="orderId" value={item.orderId} />
+            <input type="hidden" name="itemId" value={item.id} />
+            <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+              <option value="">Novo produto</option>
+              {products.map((product) => (
+                <option key={product.id} value={product.id}>
+                  {product.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className={`${fieldClassName} w-16`}
+              name="quantity"
+              type="number"
+              min={1}
+              defaultValue={item.quantity}
+            />
+            <SubmitButton
+              pendingLabel="Trocando…"
+              className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+            >
+              Confirmar
+            </SubmitButton>
+          </BoundForm>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-space-lg px-margin-mobile pt-3 pb-6 md:px-0 md:pt-0">
       <div className="flex flex-col gap-space-xs rounded-xl bg-surface-container-lowest p-space-md shadow-sm">
@@ -1079,78 +1168,48 @@ function ComandaView({
             ) : (
               sentGroups.map((group) => {
                 const first = group.items[0];
-                // As ações agem sobre o lançamento mais recente do grupo.
-                const actionItem = group.items[group.items.length - 1];
                 const cancelled = Boolean(first.cancelledAt);
+                // Agrupado (mais de um lançamento igual) vira um menu que expande mostrando cada
+                // lançamento separado, do mais recente pro mais antigo, cada um com suas ações.
+                if (group.items.length === 1) {
+                  return (
+                    <li key={group.key} className="rounded-lg bg-surface-container-lowest px-2.5 py-2">
+                      {renderSentItem(first)}
+                    </li>
+                  );
+                }
+                const mostRecent = group.items[group.items.length - 1];
                 return (
-                  <li key={group.key} className="flex flex-col gap-1 rounded-lg bg-surface-container-lowest px-2.5 py-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 text-label-regular text-on-surface-variant">
-                        <span className={cancelled ? "text-outline line-through" : "text-on-surface"}>
-                          {group.quantity}× {first.title}
-                        </span>
-                        {first.detail ? <span className="block truncate text-label-micro">{first.detail}</span> : null}
-                        {cancelled ? (
-                          <span className="block text-label-micro text-error">
-                            Cancelado{first.cancelReason ? ` · ${first.cancelReason}` : ""}
+                  <li key={group.key} className="rounded-lg bg-surface-container-lowest px-2.5 py-2">
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
+                        <div className="min-w-0 text-label-regular text-on-surface-variant">
+                          <span className={cancelled ? "text-outline line-through" : "text-on-surface"}>
+                            {group.quantity}× {first.title}
                           </span>
-                        ) : null}
+                          {first.detail ? (
+                            <span className="block truncate text-label-micro">{first.detail}</span>
+                          ) : null}
+                          <span className="block text-label-micro text-outline">
+                            {group.items.length} lançamentos · último {formatAddedAt(mostRecent.createdAt)}
+                          </span>
+                        </div>
+                        <span className="flex shrink-0 items-center gap-1">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-label-micro ${statusClasses[first.status]}`}
+                          >
+                            {statusLabels[first.status]}
+                          </span>
+                          <Icon
+                            name="expand_more"
+                            className="text-outline transition-transform group-open:rotate-180"
+                          />
+                        </span>
+                      </summary>
+                      <div className="mt-2 flex flex-col gap-2 divide-y divide-outline-variant/20 border-t border-outline-variant/20 pt-2">
+                        {[...group.items].reverse().map((item) => renderSentItem(item))}
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro ${statusClasses[first.status]}`}
-                      >
-                        {statusLabels[first.status]}
-                      </span>
-                    </div>
-                    {!cancelled && canCancelItems ? (
-                      <div className="flex items-center gap-3 pl-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setSwappingItemId(swappingItemId === actionItem.id ? null : actionItem.id)}
-                          className="text-label-micro font-medium text-primary"
-                        >
-                          Trocar produto
-                        </button>
-                        <BoundForm action={cancelItemAction} className="contents">
-                          <input type="hidden" name="orderId" value={actionItem.orderId} />
-                          <input type="hidden" name="itemId" value={actionItem.id} />
-                          <button type="submit" className="text-label-micro font-medium text-error">
-                            Cancelar item
-                          </button>
-                        </BoundForm>
-                      </div>
-                    ) : null}
-                    {swappingItemId === actionItem.id ? (
-                      <BoundForm
-                        action={swapItemAction}
-                        className="flex flex-wrap items-center gap-1.5 pt-1"
-                        onSuccess={() => setSwappingItemId(null)}
-                      >
-                        <input type="hidden" name="orderId" value={actionItem.orderId} />
-                        <input type="hidden" name="itemId" value={actionItem.id} />
-                        <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-                          <option value="">Novo produto</option>
-                          {products.map((product) => (
-                            <option key={product.id} value={product.id}>
-                              {product.name}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          className={`${fieldClassName} w-16`}
-                          name="quantity"
-                          type="number"
-                          min={1}
-                          defaultValue={actionItem.quantity}
-                        />
-                        <SubmitButton
-                          pendingLabel="Trocando…"
-                          className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
-                        >
-                          Confirmar
-                        </SubmitButton>
-                      </BoundForm>
-                    ) : null}
+                    </details>
                   </li>
                 );
               })

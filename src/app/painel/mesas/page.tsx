@@ -48,6 +48,7 @@ async function Tables() {
         detail: itemDetail(item),
         quantity: item.quantity,
         unitPrice: item.unitPrice,
+        createdAt: item.createdAt.toISOString(),
         cancelledAt: item.cancelledAt?.toISOString() ?? null,
         cancelReason: item.cancelReason,
       })),
@@ -75,6 +76,8 @@ async function Tables() {
       canUpdateItems={can(actor.role, "orders.updateItems")}
       canClose={can(actor.role, "orders.close")}
       canCancel={can(actor.role, "orders.cancel")}
+      now={new Date().toISOString()}
+      timeZone={actor.timezone}
     />
     </>
   );

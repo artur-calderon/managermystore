@@ -512,7 +512,7 @@ export function OrdersBoard({
           </div>
           <div className="mt-4 grid gap-2">
             <CardAction order={selected} canKitchen={canKitchen} canClose={canClose} wide />
-            {canClose && canCloseFrom(selected) ? (
+            {canClose && canCloseFrom(selected) && selected.channel !== "waiter" ? (
               <div className="rounded-lg border border-outline-variant/30 p-3">
                 <CloseOrderForm
                   key={selected.id}
@@ -523,6 +523,11 @@ export function OrdersBoard({
                   onSuccess={() => setSelectedId(null)}
                 />
               </div>
+            ) : null}
+            {canClose && canCloseFrom(selected) && selected.channel === "waiter" ? (
+              <p className="rounded-lg bg-surface-container-low p-3 text-label-regular text-on-surface-variant">
+                Pedido de mesa: feche a conta pela mesa (garçom ou tela Mesas) para fechar todas as comandas juntas.
+              </p>
             ) : null}
             {canCancel && selected.status !== "closed" && selected.status !== "cancelled" ? (
               <CancelOrderForm
@@ -557,6 +562,8 @@ function CardAction({
   onOpen?: () => void;
 }) {
   const delivery = order.channel === "delivery";
+  // Pedido de mesa fecha pela mesa (garçom/Mesas), nunca por aqui — então não mostra "Fechar" no cartão.
+  const waiterOrder = order.channel === "waiter";
   const label =
     order.status === "pending" && canKitchen
       ? "Aceitar"
@@ -565,7 +572,9 @@ function CardAction({
         : order.status === "ready" && canClose
           ? delivery
             ? "Saiu para entrega"
-            : "Fechar"
+            : waiterOrder
+              ? null
+              : "Fechar"
           : order.status === "out_for_delivery" && canClose
             ? "Fechar"
             : null;

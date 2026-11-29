@@ -301,12 +301,19 @@ async function Cash({ searchParams }: { searchParams: SearchParams }) {
                         </div>
                       </summary>
                       <div className="mt-3 grid gap-2 border-t border-outline-variant/20 pt-3">
-                        <CloseOrderForm
-                          orderId={order.id}
-                          total={order.totalAmount}
-                          place={placeLabel(order)}
-                          defaultMethod={order.paymentMethod}
-                        />
+                        {order.channel === "waiter" ? (
+                          <p className="rounded-lg bg-surface-container-low p-2 text-label-regular text-on-surface-variant">
+                            Pedido de mesa: feche a conta pela mesa (garçom ou tela Mesas) para fechar todas as
+                            comandas juntas.
+                          </p>
+                        ) : (
+                          <CloseOrderForm
+                            orderId={order.id}
+                            total={order.totalAmount}
+                            place={placeLabel(order)}
+                            defaultMethod={order.paymentMethod}
+                          />
+                        )}
                         <CancelOrderForm
                           orderId={order.id}
                           total={order.totalAmount}

@@ -59,6 +59,7 @@ async function Waiter() {
         variantName: item.variantName,
         detail: itemDetail(item),
         quantity: item.quantity,
+        createdAt: item.createdAt.toISOString(),
         cancelledAt: item.cancelledAt?.toISOString() ?? null,
         cancelReason: item.cancelReason,
       })),
