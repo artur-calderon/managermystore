@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db";
 import {
@@ -48,6 +48,8 @@ export async function getReport(actor: Actor, from: string, to: string) {
     .where(
       and(
         eq(orderItems.establishmentId, actor.establishmentId),
+        // Item cancelado/trocado fica no histórico, mas não foi vendido.
+        isNull(orderItems.cancelledAt),
         eq(orders.status, "closed"),
         gte(orders.closedAt, start),
         lte(orders.closedAt, end),
@@ -68,6 +70,8 @@ export async function getReport(actor: Actor, from: string, to: string) {
     .where(
       and(
         eq(orderItems.establishmentId, actor.establishmentId),
+        // Item cancelado/trocado fica no histórico, mas não foi vendido.
+        isNull(orderItems.cancelledAt),
         eq(orders.status, "closed"),
         gte(orders.closedAt, start),
         lte(orders.closedAt, end),
@@ -145,6 +149,8 @@ async function resolvePeriod(actor: Actor, from: string, to: string): Promise<Pe
 function soldItemsInPeriod(actor: Actor, period: Period) {
   return and(
     eq(orderItems.establishmentId, actor.establishmentId),
+    // Item cancelado/trocado fica no histórico, mas não foi vendido.
+    isNull(orderItems.cancelledAt),
     eq(orders.status, "closed"),
     gte(orders.closedAt, period.start),
     lte(orders.closedAt, period.end),
