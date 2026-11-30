@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, useTransition } from "react";
 
 import { LiveRefresh } from "@/components/shared/live-refresh";
+import { CloseOrderForm } from "@/components/orders/close-order-form";
 import { CloseTableForm } from "@/components/orders/close-table-form";
+import { CounterSaleModal } from "@/components/orders/counter-sale-modal";
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { groupOrderItems, itemTitle } from "@/lib/order-item-options";
@@ -55,8 +57,29 @@ export type WaiterProduct = {
   config: ProductConfig;
 };
 
+/** Venda avulsa (balcão/retirada), de qualquer garçom — mostrada na aba Balcão, fora de Mesas. */
+export type WaiterCounterOrder = {
+  id: string;
+  sequence: number;
+  status: WaiterOrderStatus;
+  totalAmount: number;
+  customerName: string | null;
+  /** Forma de pagamento já escolhida (se houver); só é exigida no fechamento. */
+  paymentMethod: string | null;
+  createdAt: string;
+  items: {
+    id: string;
+    productId: string;
+    productName: string;
+    variantName: string | null;
+    detail: string;
+    quantity: number;
+    cancelledAt: string | null;
+  }[];
+};
+
 type Category = { id: string; name: string };
-type View = "mesas" | "lancar" | "comanda";
+type View = "mesas" | "lancar" | "comanda" | "balcao";
 /** Uma linha da comanda: produto + escolha (variação/opções). `optionIds` ausente = padrão do produto. */
 type DraftItem = {
   productId: string;
@@ -120,6 +143,7 @@ function formatMoney(value: number) {
 
 export function WaiterApp({
   tables,
+  counterOrders,
   products,
   categories,
   userName,
@@ -135,6 +159,8 @@ export function WaiterApp({
   showBackToPanel = false,
 }: {
   tables: WaiterTable[];
+  /** Vendas avulsas (balcão) em aberto de todo o estabelecimento, não só as deste garçom. */
+  counterOrders: WaiterCounterOrder[];
   products: WaiterProduct[];
   categories: Category[];
   userName: string;
@@ -249,7 +275,7 @@ export function WaiterApp({
   }
 
   function goTo(next: View) {
-    if (next !== "mesas" && !selectedId) {
+    if (next !== "mesas" && next !== "balcao" && !selectedId) {
       showFlash("error", "Selecione uma mesa primeiro.");
       setView("mesas");
       return;
@@ -293,7 +319,8 @@ export function WaiterApp({
     });
   }
 
-  const title = view === "mesas" ? "Mesas" : view === "lancar" ? "Lançar itens" : "Comanda";
+  const title =
+    view === "mesas" ? "Mesas" : view === "balcao" ? "Balcão" : view === "lancar" ? "Lançar itens" : "Comanda";
 
   return (
     <div className="min-h-dvh bg-surface text-on-surface">
@@ -361,6 +388,18 @@ export function WaiterApp({
             now={now}
             userName={userName}
             onOpen={openTable}
+          />
+        ) : view === "balcao" ? (
+          <BalcaoView
+            orders={counterOrders}
+            products={products}
+            categories={categories}
+            now={now}
+            canClose={canClose}
+            onClosed={(message) => {
+              showFlash("success", message);
+              router.refresh();
+            }}
           />
         ) : selected ? (
           <div className="md:grid md:grid-cols-[minmax(0,1fr)_340px] md:items-start md:gap-space-lg md:px-margin md:pt-3 lg:grid-cols-[minmax(0,1fr)_400px]">
@@ -707,6 +746,110 @@ function TableCard({
         <Icon name="add" className="text-[16px]" />
         Abrir mesa
       </button>
+    </article>
+  );
+}
+
+/** Aba Balcão: vendas avulsas de todo o estabelecimento (não só deste garçom), fora do fluxo de mesas. */
+function BalcaoView({
+  orders,
+  products,
+  categories,
+  now,
+  canClose,
+  onClosed,
+}: {
+  orders: WaiterCounterOrder[];
+  products: WaiterProduct[];
+  categories: Category[];
+  now: string;
+  canClose: boolean;
+  onClosed: (message: string) => void;
+}) {
+  const sorted = [...orders].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+
+  return (
+    <div className="flex flex-col gap-3 px-margin-mobile pt-3 pb-4 md:px-margin">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-container-low p-3 shadow-sm">
+        <div className="min-w-0">
+          <p className="text-body-medium font-semibold text-on-surface">Vendas avulsas</p>
+          <p className="text-label-regular text-on-surface-variant">
+            Pedidos de balcão em aberto de todo o estabelecimento.
+          </p>
+        </div>
+        <CounterSaleModal products={products} categories={categories} />
+      </div>
+
+      {sorted.length === 0 ? (
+        <p className="rounded-xl bg-surface-container-low p-4 text-center text-body-compact text-on-surface-variant">
+          Nenhuma venda avulsa em aberto.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {sorted.map((order) => (
+            <CounterOrderCard key={order.id} order={order} now={now} canClose={canClose} onClosed={onClosed} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CounterOrderCard({
+  order,
+  now,
+  canClose,
+  onClosed,
+}: {
+  order: WaiterCounterOrder;
+  now: string;
+  canClose: boolean;
+  onClosed: (message: string) => void;
+}) {
+  const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(order.createdAt)) / 60000));
+  const activeItems = order.items.filter((item) => !item.cancelledAt);
+  const place = `Venda #${order.sequence}${order.customerName ? ` · ${order.customerName}` : ""}`;
+
+  return (
+    <article className="flex flex-col gap-2.5 rounded-xl bg-surface-container-lowest p-3 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate text-body-medium font-semibold text-on-surface">{place}</p>
+          <p className="flex items-center gap-1 text-label-micro text-on-surface-variant">
+            <Icon name="schedule" className="text-[14px]" />
+            {minutes} min
+          </p>
+        </div>
+        <span
+          className={`shrink-0 rounded-full px-2 py-0.5 text-label-micro font-medium ${statusClasses[order.status]}`}
+        >
+          {statusLabels[order.status]}
+        </span>
+      </div>
+
+      <ul className="flex flex-col gap-1 text-label-regular text-on-surface">
+        {activeItems.map((item) => (
+          <li key={item.id} className="min-w-0 truncate">
+            {item.quantity}× {item.productName}
+            {item.variantName ? ` (${item.variantName})` : ""}
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex items-baseline justify-between rounded-lg bg-surface-container-low p-2">
+        <span className="text-label-micro text-on-surface-variant uppercase">Total</span>
+        <span className="text-metric-table font-bold text-primary">{formatMoney(order.totalAmount)}</span>
+      </div>
+
+      {canClose ? (
+        <CloseOrderForm
+          orderId={order.id}
+          total={order.totalAmount}
+          place={place}
+          defaultMethod={order.paymentMethod}
+          onSuccess={() => onClosed(`${place}: venda fechada.`)}
+        />
+      ) : null}
     </article>
   );
 }
@@ -1634,6 +1777,7 @@ function BottomNav({
     { view: "mesas", label: "Mesas", icon: "table_restaurant" },
     { view: "lancar", label: "Lançar", icon: "receipt_long" },
     { view: "comanda", label: "Comanda", icon: "shopping_basket", mobileOnly: true },
+    { view: "balcao", label: "Balcão", icon: "point_of_sale" },
   ];
   const itemClass = "relative flex min-h-[44px] min-w-[64px] flex-col items-center justify-center transition-colors";
 

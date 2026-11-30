@@ -198,9 +198,10 @@ export async function createCatalogOrder(
  */
 export async function createCounterOrder(
   actor: Actor,
-  input: { items: ItemInput[]; paymentMethod: PaymentMethod; customerName?: string; notes?: string },
+  input: { items: ItemInput[]; paymentMethod?: PaymentMethod; customerName?: string; notes?: string },
 ) {
-  assertCan(actor.role, "cash.manage");
+  // Só cria o pedido (fica pendente); a forma de pagamento é escolhida no fechamento, não aqui.
+  assertCan(actor.role, "orders.create");
   if (input.items.length === 0) {
     throw new AppError("empty_order", "Inclua ao menos um produto.");
   }
@@ -212,7 +213,7 @@ export async function createCounterOrder(
         establishmentId: actor.establishmentId,
         channel: "counter",
         createdByUserId: actor.userId,
-        paymentMethod: input.paymentMethod,
+        paymentMethod: input.paymentMethod ?? null,
         customerName: input.customerName?.trim() || null,
         notes: input.notes?.trim() || null,
       })

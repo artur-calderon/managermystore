@@ -122,14 +122,12 @@ export async function createCounterOrderAction(input: {
     optionIds?: string[];
     note?: string;
   }[];
-  paymentMethod: string;
+  /** Opcional: a forma de pagamento normalmente só é escolhida no fechamento, não na criação. */
+  paymentMethod?: string;
   customerName?: string;
 }): Promise<{ error?: string; success?: string; orderId?: string }> {
   try {
     const actor = await requireActor();
-    if (!isPaymentMethod(input.paymentMethod)) {
-      return { error: "Escolha a forma de pagamento." };
-    }
     if (input.items.length === 0) {
       return { error: "Inclua ao menos um produto." };
     }
@@ -142,12 +140,13 @@ export async function createCounterOrderAction(input: {
         optionIds,
         notes: note,
       })),
-      paymentMethod: input.paymentMethod,
+      paymentMethod: input.paymentMethod && isPaymentMethod(input.paymentMethod) ? input.paymentMethod : undefined,
       customerName: input.customerName,
     });
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
     revalidatePath("/painel/caixa");
+    revalidatePath("/garcom");
     return { success: `Venda #${order.sequence} registrada, aguardando preparo/pagamento.`, orderId: order.id };
   } catch (error) {
     return actionError(error) ?? { error: "Não foi possível registrar a venda." };
@@ -215,6 +214,7 @@ export async function closeOrderAction(
     revalidatePath("/painel/mesas");
     revalidatePath("/painel/caixa");
     revalidatePath("/painel/relatorios");
+    revalidatePath("/garcom");
     return { success: "Conta fechada e lançada no caixa." };
   } catch (error) {
     return actionError(error);

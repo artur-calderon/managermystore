@@ -6,13 +6,6 @@ import { useRouter } from "next/navigation";
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { evaluateSelection, hasChoices, selectionKey, type ProductConfig } from "@/lib/product-config";
-import {
-  isPaymentMethod,
-  paymentMethodIcons,
-  paymentMethodLabels,
-  paymentMethods,
-  type PaymentMethod,
-} from "@/lib/payment-methods";
 import { createCounterOrderAction } from "@/modules/orders/actions";
 import { formatMoney } from "@/server/money";
 
@@ -56,7 +49,6 @@ export function CounterSaleModal({ products, categories }: { products: CounterSa
   const [choosing, setChoosing] = useState<CounterSaleProduct | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
-  const [method, setMethod] = useState<PaymentMethod | "">("");
   const [customerName, setCustomerName] = useState("");
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -70,7 +62,6 @@ export function CounterSaleModal({ products, categories }: { products: CounterSa
 
   function reset() {
     setCart([]);
-    setMethod("");
     setCustomerName("");
     setMessage(null);
     setQuery("");
@@ -146,7 +137,7 @@ export function CounterSaleModal({ products, categories }: { products: CounterSa
   }
 
   function submit() {
-    if (cart.length === 0 || !isPaymentMethod(method)) return;
+    if (cart.length === 0) return;
     setPending(true);
     setMessage(null);
     createCounterOrderAction({
@@ -157,7 +148,6 @@ export function CounterSaleModal({ products, categories }: { products: CounterSa
         optionIds: line.optionIds,
         note: line.note.trim() || undefined,
       })),
-      paymentMethod: method,
       customerName: customerName.trim() || undefined,
     })
       .then((result) => {
@@ -378,33 +368,14 @@ export function CounterSaleModal({ products, categories }: { products: CounterSa
                   />
                 </label>
 
-                <fieldset className="mt-3 grid gap-1.5">
-                  <legend className="mb-1 text-label-micro font-medium text-outline">Forma de pagamento</legend>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {paymentMethods.map((option) => (
-                      <label
-                        key={option}
-                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-outline-variant/40 bg-surface-container-lowest px-2 text-label-micro font-medium text-on-surface has-checked:border-primary has-checked:bg-primary/10 has-checked:text-primary"
-                      >
-                        <input
-                          type="radio"
-                          name="counterSalePaymentMethod"
-                          value={option}
-                          checked={method === option}
-                          onChange={() => setMethod(option)}
-                          className="sr-only"
-                        />
-                        <Icon name={paymentMethodIcons[option]} className="text-[15px]!" />
-                        <span className="truncate">{paymentMethodLabels[option]}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
+                <p className="mt-3 text-label-micro text-on-surface-variant">
+                  A forma de pagamento é escolhida na hora de fechar a venda, não agora.
+                </p>
 
                 <button
                   type="button"
                   onClick={submit}
-                  disabled={pending || cart.length === 0 || !method}
+                  disabled={pending || cart.length === 0}
                   className="mt-3 h-10 w-full rounded-lg bg-primary text-body-compact font-semibold text-on-primary transition hover:bg-primary-container disabled:opacity-60"
                 >
                   {pending ? "Registrando…" : `Registrar venda · ${formatMoney(total)}`}

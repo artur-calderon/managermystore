@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
-import { WaiterApp, type WaiterProduct, type WaiterTable } from "@/components/waiter/waiter-app";
+import { WaiterApp, type WaiterCounterOrder, type WaiterProduct, type WaiterTable } from "@/components/waiter/waiter-app";
 import { roleLabels } from "@/components/layout/navigation";
 import { itemDetail } from "@/lib/order-item-options";
 import { emptyConfig } from "@/lib/product-config";
@@ -67,6 +67,28 @@ async function Waiter() {
     ordersByTable.set(order.tableId, current);
   }
 
+  const counterOrders: WaiterCounterOrder[] = active
+    .filter((order) => order.channel === "counter")
+    .map((order) => ({
+      id: order.id,
+      sequence: order.sequence,
+      status: order.status as "pending" | "preparing" | "ready",
+      totalAmount: Number(order.totalAmount),
+      customerName: order.customerName,
+      paymentMethod: order.paymentMethod,
+      createdAt: order.createdAt.toISOString(),
+      items: order.items.map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        productName: item.productName,
+        variantName: item.variantName,
+        detail: itemDetail(item),
+        quantity: item.quantity,
+        cancelledAt: item.cancelledAt?.toISOString() ?? null,
+      })),
+    }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
   const waiterTables: WaiterTable[] = tables
     .filter((table) => !table.deletedAt)
     .map((table) => ({
@@ -93,6 +115,7 @@ async function Waiter() {
   return (
     <WaiterApp
       tables={waiterTables}
+      counterOrders={counterOrders}
       products={waiterProducts}
       categories={categories.map((category) => ({ id: category.id, name: category.name }))}
       userName={actor.userName}
