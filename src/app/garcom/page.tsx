@@ -4,16 +4,17 @@ import { redirect } from "next/navigation";
 
 import { WaiterApp, type WaiterCounterOrder, type WaiterProduct, type WaiterTable } from "@/components/waiter/waiter-app";
 import { roleLabels } from "@/components/layout/navigation";
-import { itemDetail } from "@/lib/order-item-options";
+import { itemDetailWanted } from "@/lib/order-item-options";
 import { emptyConfig } from "@/lib/product-config";
 import { db } from "@/lib/db";
 import { listCategories, listProducts } from "@/modules/catalog/service";
 import { loadProductConfigs } from "@/modules/catalog/variations";
-import { listActiveOrders } from "@/modules/orders/service";
+import { getTableOutstandingBalance, listActiveOrders } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
 import { requirePageActor } from "@/server/context";
+import { fromCents } from "@/server/money";
 
 export default function WaiterPage() {
   return (
@@ -57,7 +58,7 @@ async function Waiter() {
         productId: item.productId,
         productName: item.productName,
         variantName: item.variantName,
-        detail: itemDetail(item),
+        detail: itemDetailWanted(item),
         quantity: item.quantity,
         createdAt: item.createdAt.toISOString(),
         cancelledAt: item.cancelledAt?.toISOString() ?? null,
@@ -82,12 +83,20 @@ async function Waiter() {
         productId: item.productId,
         productName: item.productName,
         variantName: item.variantName,
-        detail: itemDetail(item),
+        detail: itemDetailWanted(item),
         quantity: item.quantity,
         cancelledAt: item.cancelledAt?.toISOString() ?? null,
       })),
     }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  // Quanto já foi pago em pagamentos parciais da rodada atual de cada mesa ocupada (pra mostrar
+  // "já pago/restante" e descontar do fechamento).
+  const occupiedTableIds = [...ordersByTable.keys()];
+  const balances = await Promise.all(
+    occupiedTableIds.map((tableId) => getTableOutstandingBalance(actor.establishmentId, tableId)),
+  );
+  const paidByTable = new Map(occupiedTableIds.map((tableId, index) => [tableId, balances[index].paidCents]));
 
   const waiterTables: WaiterTable[] = tables
     .filter((table) => !table.deletedAt)
@@ -98,6 +107,7 @@ async function Waiter() {
       environmentId: table.environmentId,
       environmentName: table.environmentName,
       orders: (ordersByTable.get(table.id) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      partialPaidAmount: fromCents(paidByTable.get(table.id) ?? 0),
     }));
 
   const waiterProducts: WaiterProduct[] = products.map((product) => ({

@@ -24,11 +24,30 @@ export function itemDetail(item: { options?: readonly OrderItemOption[] | null; 
   return [describeItemOptions(item.options ?? []), item.notes ? `Obs.: ${item.notes}` : ""].filter(Boolean).join(" · ");
 }
 
-/** Resumo curto para cozinha/pedidos: só o que foge do padrão. */
+/** Resumo curto (tela do cliente): só o que foge do padrão, ex. "sem farofa, Queijo coalho". */
 export function describeItemOptions(options: readonly OrderItemOption[]) {
   const removed = options.filter((option) => option.kind === "removed").map((option) => `sem ${option.name}`);
   const added = options.filter((option) => option.kind === "added").map((option) => option.name);
   return [...removed, ...added].join(", ");
+}
+
+/**
+ * Lista do que o cliente QUER (telas internas: Pedidos, Mesas, Comanda do garçom) — tudo que ficou
+ * marcado, em vez da diferença do padrão. Evita que quem monta o prato precise saber de cor o
+ * padrão do produto pra entender o que foi tirado; aqui já vem pronto o que deve ir no prato.
+ */
+export function describeItemOptionsWanted(options: readonly OrderItemOption[]) {
+  return options
+    .filter((option) => option.kind !== "removed")
+    .map((option) => option.name)
+    .join(", ");
+}
+
+/** Linha de detalhe do item para telas internas: o que o cliente quer (não o que foi tirado) + observação. */
+export function itemDetailWanted(item: { options?: readonly OrderItemOption[] | null; notes?: string | null }) {
+  return [describeItemOptionsWanted(item.options ?? []), item.notes ? `Obs.: ${item.notes}` : ""]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export type GroupedOrderItem<T> = { key: string; quantity: number; items: T[] };

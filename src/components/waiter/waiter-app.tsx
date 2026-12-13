@@ -8,6 +8,8 @@ import { LiveRefresh } from "@/components/shared/live-refresh";
 import { CloseOrderForm } from "@/components/orders/close-order-form";
 import { CloseTableForm } from "@/components/orders/close-table-form";
 import { CounterSaleModal } from "@/components/orders/counter-sale-modal";
+import { PartialPaymentForm } from "@/components/orders/partial-payment-form";
+import { SplitBillCalculator } from "@/components/orders/split-bill-calculator";
 import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { groupOrderItems, itemTitle } from "@/lib/order-item-options";
@@ -24,6 +26,8 @@ export type WaiterTable = {
   capacity: number;
   environmentId: string;
   environmentName: string;
+  /** Soma dos pagamentos parciais já feitos nesta rodada da mesa (abate do total a fechar). */
+  partialPaidAmount: string;
   orders: {
     id: string;
     /** Número sequencial do pedido (ordem de chegada; menor = mais antigo = prepara primeiro). */
@@ -1140,8 +1144,12 @@ function ComandaView({
 }) {
   const occupied = table.orders.length > 0;
   const [closingTable, setClosingTable] = useState(false);
+  const [payingPartial, setPayingPartial] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
   const sentTotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  const paidAmount = Number(table.partialPaidAmount);
+  const remaining = Math.max(0, sentTotal - paidAmount);
   // Junta os itens de todas as rodadas enviadas numa única comanda, em ordem de chegada.
   const sentItems = [...table.orders]
     .sort((a, b) => a.sequence - b.sequence)
@@ -1497,15 +1505,23 @@ function ComandaView({
             <span className="text-metric-table text-on-surface">{formatMoney(sentTotal)}</span>
           </div>
         ) : null}
+        {paidAmount > 0 ? (
+          <div className="flex items-center justify-between text-body-compact text-tertiary">
+            <span>Já pago (parcial)</span>
+            <span className="text-metric-table">− {formatMoney(paidAmount)}</span>
+          </div>
+        ) : null}
         <div className="my-1 h-px bg-surface-container" />
         <div className="flex items-baseline justify-between pt-0.5">
           <div className="flex flex-col">
             <span className="text-label-micro font-semibold tracking-wider text-on-surface-variant uppercase">
-              Total da mesa
+              {paidAmount > 0 ? "Falta pagar" : "Total da mesa"}
             </span>
             <span className="text-label-micro text-on-surface-variant">Prévia da comanda</span>
           </div>
-          <span className="text-display-lg-mobile font-bold text-primary">{formatMoney(sentTotal + total)}</span>
+          <span className="text-display-lg-mobile font-bold text-primary">
+            {formatMoney(Math.max(0, remaining + total))}
+          </span>
         </div>
       </div>
 
@@ -1529,20 +1545,83 @@ function ComandaView({
               </div>
               <CloseTableForm
                 tableId={table.id}
-                total={sentTotal}
+                total={remaining}
                 place={table.name}
                 onSuccess={onTableClosed}
               />
             </>
+          ) : payingPartial ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-body-medium font-semibold text-on-surface">
+                  <Icon name="payments" className="text-primary" />
+                  Pagamento parcial
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPayingPartial(false)}
+                  aria-label="Cancelar pagamento parcial"
+                  className="text-on-surface-variant"
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+              <PartialPaymentForm
+                tableId={table.id}
+                remaining={remaining}
+                onSuccess={() => {
+                  setPayingPartial(false);
+                  onTableClosed();
+                }}
+              />
+            </>
+          ) : splitting ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-body-medium font-semibold text-on-surface">
+                  <Icon name="groups" className="text-primary" />
+                  Dividir conta
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSplitting(false)}
+                  aria-label="Fechar divisão"
+                  className="text-on-surface-variant"
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+              <SplitBillCalculator total={remaining} />
+            </>
           ) : (
-            <button
-              type="button"
-              onClick={() => setClosingTable(true)}
-              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-fixed text-body-medium font-semibold text-on-primary-fixed-variant transition active:scale-[0.98]"
-            >
-              <Icon name="point_of_sale" />
-              Fechar mesa · {formatMoney(sentTotal)}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setClosingTable(true)}
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-primary-fixed text-body-medium font-semibold text-on-primary-fixed-variant transition active:scale-[0.98]"
+              >
+                <Icon name="point_of_sale" />
+                Fechar mesa · {formatMoney(remaining)}
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayingPartial(true)}
+                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-label-regular font-medium text-primary"
+                >
+                  <Icon name="payments" className="text-[16px]" />
+                  Pagamento parcial
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSplitting(true)}
+                  className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-label-regular font-medium text-primary"
+                >
+                  <Icon name="groups" className="text-[16px]" />
+                  Dividir conta
+                </button>
+              </div>
+            </>
           )}
         </div>
       ) : null}

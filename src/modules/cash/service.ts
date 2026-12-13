@@ -71,7 +71,14 @@ export async function addCashMovement(
 
 export async function recordSale(
   tx: Tx,
-  input: { establishmentId: string; orderId: string; amount: string; userId: string; paymentMethod: PaymentMethod },
+  input: {
+    establishmentId: string;
+    orderId: string;
+    amount: string;
+    userId: string;
+    paymentMethod: PaymentMethod;
+    description?: string;
+  },
 ) {
   const [movement] = await tx
     .insert(cashMovements)
@@ -80,7 +87,7 @@ export async function recordSale(
       orderId: input.orderId,
       type: "in",
       amount: input.amount,
-      description: "Fechamento de pedido",
+      description: input.description ?? "Fechamento de pedido",
       paymentMethod: input.paymentMethod,
       createdByUserId: input.userId,
     })

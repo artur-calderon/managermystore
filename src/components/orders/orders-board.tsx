@@ -262,9 +262,7 @@ export function OrdersBoard({
                           {ageLabel(order, now, timeZone)}
                         </span>
                       </div>
-                      <p className="text-body-compact leading-relaxed text-on-surface-variant">
-                        {summary(order) || "Sem itens"}
-                      </p>
+                      <OrderChecklist order={order} />
                       {order.delivery ? <DeliveryChips delivery={order.delivery} total={order.totalAmount} /> : null}
                       <div
                         className="flex items-center justify-between border-t border-outline-variant/20 pt-1"
@@ -716,6 +714,75 @@ function channelLabel(channel: BoardOrder["channel"]) {
     default:
       return "Salão";
   }
+}
+
+/**
+ * Lista de itens do card (quadro Kanban), maior e um por linha, com um checkbox só visual pra
+ * marcar "já fiz" durante o preparo — não altera o pedido, fica salvo no navegador (sobrevive a
+ * um F5, mas não sincroniza com outro aparelho/pessoa olhando o mesmo pedido).
+ */
+function OrderChecklist({ order }: { order: BoardOrder }) {
+  const items = order.items.filter((item) => !item.cancelledAt);
+  const storageKey = `pedidos:checklist:${order.id}`;
+  // Lazy init: cada card é uma instância nova (key={order.id} na lista), então ler 1x no mount
+  // já basta — sem precisar de efeito.
+  const [checked, setChecked] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  function toggle(itemId: string) {
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify([...next]));
+      } catch {
+        // Conveniência visual só — se não der pra salvar, segue sem persistir.
+      }
+      return next;
+    });
+  }
+
+  if (items.length === 0) {
+    return <p className="text-body-compact text-outline">Sem itens</p>;
+  }
+
+  return (
+    <ul className="flex flex-col gap-1.5" onClick={(event) => event.stopPropagation()}>
+      {items.map((item) => {
+        const done = checked.has(item.id);
+        return (
+          <li key={item.id}>
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                checked={done}
+                onChange={() => toggle(item.id)}
+                className="mt-1 size-4 shrink-0 accent-primary"
+              />
+              <span
+                className={`text-body-medium ${done ? "text-outline line-through" : "font-medium text-on-surface"}`}
+              >
+                {item.quantity}× {item.productName}
+                {item.detail ? (
+                  <span className={`block text-body-compact ${done ? "text-outline" : "text-primary"}`}>
+                    {item.detail}
+                  </span>
+                ) : null}
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function summary(order: BoardOrder) {

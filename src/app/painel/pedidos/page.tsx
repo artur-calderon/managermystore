@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { itemDetail, itemTitle } from "@/lib/order-item-options";
+import { itemDetailWanted, itemTitle } from "@/lib/order-item-options";
 import { connection } from "next/server";
 
 import { OrdersBoard, type BoardOrder } from "@/components/orders/orders-board";
@@ -101,7 +101,7 @@ function toBoardOrder(order: Awaited<ReturnType<typeof listActiveOrders>>[number
       id: item.id,
       productId: item.productId,
       productName: itemTitle(item),
-      detail: itemDetail(item),
+      detail: itemDetailWanted(item),
       quantity: item.quantity,
       unitPrice: item.unitPrice,
       cancelledAt: item.cancelledAt?.toISOString() ?? null,

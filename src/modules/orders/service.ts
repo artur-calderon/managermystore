@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, isNull, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, max, sql } from "drizzle-orm";
 
 import { db, type Tx } from "@/lib/db";
 import {
@@ -71,6 +71,9 @@ export async function listOrders(establishmentId: string, statuses?: OrderStatus
       and(
         eq(orders.establishmentId, establishmentId),
         statuses ? inArray(orders.status, statuses) : undefined,
+        // Pagamento parcial de mesa é um lançamento de caixa, não um pedido — não aparece nos
+        // quadros de Pedidos/Mesas/Comanda (a soma já é levada em conta à parte).
+        eq(orders.isTablePayment, false),
       ),
     )
     .orderBy(desc(orders.createdAt));
@@ -616,6 +619,11 @@ export async function closeOrder(actor: Actor, orderId: string, paymentMethod?: 
 /**
  * Fecha a mesa inteira: fecha de uma vez todas as comandas em andamento da mesa, com a mesma forma
  * de pagamento, lançando cada uma no caixa. Usado no botão "Fechar mesa" (garçom e painel).
+ *
+ * Se a mesa já teve pagamentos parciais nesta rodada, esse valor é abatido do que é lançado no
+ * caixa agora (sempre nessa ordem: parcial primeiro, fechamento depois) — cada comanda continua
+ * marcada como fechada com seu valor de verdade (histórico por pedido), mas o dinheiro que entra
+ * no caixa agora é só o que ainda falta, pra não contar duas vezes o que já foi recebido.
  */
 export async function closeTable(actor: Actor, tableId: string, paymentMethod: PaymentMethod) {
   assertCan(actor.role, "orders.close");
@@ -639,26 +647,39 @@ export async function closeTable(actor: Actor, tableId: string, paymentMethod: P
       throw new AppError("empty_order", "Não há conta aberta nesta mesa.");
     }
 
-    let totalCents = 0;
+    const sessionStart = closable.reduce(
+      (min, order) => (order.createdAt < min ? order.createdAt : min),
+      closable[0].createdAt,
+    );
+    let discountCents = await tablePartialPaymentsCents(tx, actor.establishmentId, tableId, sessionStart);
+
+    let recordedCents = 0;
     let closedCount = 0;
     for (const order of closable) {
       const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
-      if (toCents(totalAmount) <= 0) continue;
+      const orderCents = toCents(totalAmount);
+      if (orderCents <= 0) continue;
 
       await tx
         .update(orders)
         .set({ status: "closed", totalAmount, paymentMethod, closedAt: new Date() })
         .where(eq(orders.id, order.id));
 
-      await recordSale(tx, {
-        establishmentId: actor.establishmentId,
-        orderId: order.id,
-        amount: totalAmount,
-        userId: actor.userId,
-        paymentMethod,
-      });
+      // Abate primeiro o que já foi pago em parcelas anteriores; só lança no caixa o que sobrar.
+      const absorbed = Math.min(discountCents, orderCents);
+      discountCents -= absorbed;
+      const toRecordCents = orderCents - absorbed;
+      if (toRecordCents > 0) {
+        await recordSale(tx, {
+          establishmentId: actor.establishmentId,
+          orderId: order.id,
+          amount: fromCents(toRecordCents),
+          userId: actor.userId,
+          paymentMethod,
+        });
+      }
 
-      totalCents += toCents(totalAmount);
+      recordedCents += toRecordCents;
       closedCount += 1;
     }
 
@@ -666,8 +687,139 @@ export async function closeTable(actor: Actor, tableId: string, paymentMethod: P
       throw new AppError("empty_order", "O pedido não tem valor para lançar no caixa.");
     }
 
-    return { closedOrders: closedCount, totalAmount: fromCents(totalCents) };
+    return { closedOrders: closedCount, totalAmount: fromCents(recordedCents) };
   });
+}
+
+/**
+ * Quanto já foi pago em pagamentos parciais da rodada atual da mesa (desde a comanda ativa mais
+ * antiga) — usado para não deixar registrar mais do que falta e para mostrar "restante" na tela.
+ */
+async function tablePartialPaymentsCents(
+  tx: Tx | typeof db,
+  establishmentId: string,
+  tableId: string,
+  sessionStart: Date,
+) {
+  const payments = await tx
+    .select({ totalAmount: orders.totalAmount })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.establishmentId, establishmentId),
+        eq(orders.tableId, tableId),
+        eq(orders.isTablePayment, true),
+        eq(orders.status, "closed"),
+        gte(orders.createdAt, sessionStart),
+      ),
+    );
+  return payments.reduce((sum, payment) => sum + toCents(payment.totalAmount), 0);
+}
+
+/**
+ * Registra um pagamento parcial da mesa: lança o valor no caixa na hora, sem fechar nenhuma
+ * comanda — a mesa continua aberta e os pedidos em andamento seguem normalmente. Não deixa
+ * registrar mais do que ainda falta pagar (considerando pagamentos parciais já feitos).
+ */
+export async function createTablePartialPayment(
+  actor: Actor,
+  tableId: string,
+  amount: string | number,
+  paymentMethod: PaymentMethod,
+) {
+  assertCan(actor.role, "orders.close");
+
+  const amountCents = toCents(String(amount));
+  if (!(amountCents > 0)) {
+    throw new AppError("invalid_amount", "Informe um valor maior que zero.");
+  }
+
+  return transaction(async (tx) => {
+    const tableOrders = await tx
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.establishmentId, actor.establishmentId),
+          eq(orders.tableId, tableId),
+          inArray(orders.status, activeOrderStatuses),
+        ),
+      )
+      .for("update");
+
+    const closable = tableOrders.filter(canCloseFrom);
+    if (closable.length === 0) {
+      throw new AppError("empty_order", "Não há conta aberta nesta mesa.");
+    }
+
+    let outstandingCents = 0;
+    for (const order of closable) {
+      outstandingCents += toCents(await recomputeTotal(tx, actor.establishmentId, order.id));
+    }
+
+    const sessionStart = closable.reduce(
+      (min, order) => (order.createdAt < min ? order.createdAt : min),
+      closable[0].createdAt,
+    );
+    const alreadyPaidCents = await tablePartialPaymentsCents(tx, actor.establishmentId, tableId, sessionStart);
+    const remainingCents = outstandingCents - alreadyPaidCents;
+
+    if (amountCents > remainingCents) {
+      throw new AppError(
+        "amount_exceeds_balance",
+        `O valor não pode passar do que falta na mesa: ${fromCents(remainingCents)}.`,
+      );
+    }
+
+    const [payment] = await tx
+      .insert(orders)
+      .values({
+        establishmentId: actor.establishmentId,
+        tableId,
+        channel: "waiter",
+        createdByUserId: actor.userId,
+        status: "closed",
+        totalAmount: fromCents(amountCents),
+        paymentMethod,
+        isTablePayment: true,
+        closedAt: new Date(),
+      })
+      .returning();
+
+    await recordSale(tx, {
+      establishmentId: actor.establishmentId,
+      orderId: payment.id,
+      amount: fromCents(amountCents),
+      userId: actor.userId,
+      paymentMethod,
+      description: "Pagamento parcial da mesa",
+    });
+
+    return payment;
+  });
+}
+
+/**
+ * Total ainda em aberto na mesa (comandas ativas menos pagamentos parciais já feitos nesta
+ * rodada) — usado para mostrar "restante a pagar" e para a calculadora de divisão da conta.
+ */
+export async function getTableOutstandingBalance(establishmentId: string, tableId: string) {
+  const tableOrders = await db
+    .select()
+    .from(orders)
+    .where(
+      and(eq(orders.establishmentId, establishmentId), eq(orders.tableId, tableId), inArray(orders.status, activeOrderStatuses)),
+    );
+  const closable = tableOrders.filter(canCloseFrom);
+  if (closable.length === 0) return { totalCents: 0, paidCents: 0, remainingCents: 0 };
+
+  const totalCents = closable.reduce((sum, order) => sum + toCents(order.totalAmount), 0);
+  const sessionStart = closable.reduce(
+    (min, order) => (order.createdAt < min ? order.createdAt : min),
+    closable[0].createdAt,
+  );
+  const paidCents = await tablePartialPaymentsCents(db, establishmentId, tableId, sessionStart);
+  return { totalCents, paidCents, remainingCents: Math.max(0, totalCents - paidCents) };
 }
 
 /** Contas que o caixa pode fechar: comandas em andamento (salão/catálogo) e delivery que já saiu. */

@@ -278,6 +278,10 @@ export const orders = pgTable(
     createdByUserId: uuid("created_by_user_id"),
     customerName: text("customer_name"),
     notes: text("notes"),
+    // Pagamento parcial da mesa: lançamento sem itens, já fechado na criação, que entra no caixa
+    // sem fechar a conta (a mesa continua aberta). Usado para distinguir esses registros dos
+    // pedidos normais em relatórios/caixa.
+    isTablePayment: boolean("is_table_payment").notNull().default(false),
     // Delivery: cliente, cópia do endereço/telefone no momento do pedido, taxa e pagamento.
     customerId: uuid("customer_id"),
     customerPhone: text("customer_phone"),
@@ -319,6 +323,10 @@ export const orders = pgTable(
         )
         or (${table.channel} = 'counter' and ${table.tableId} is null and ${table.createdByUserId} is not null)
       )`,
+    ),
+    check(
+      "orders_table_payment_check",
+      sql`not ${table.isTablePayment} or ${table.channel} = 'waiter'`,
     ),
     check(
       "orders_status_check",
