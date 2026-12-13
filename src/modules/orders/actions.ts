@@ -15,7 +15,6 @@ import {
   closeOrder,
   closeTable,
   createCounterOrder,
-  createTablePartialPayment,
   createWaiterOrder,
   dispatchOrder,
   removeOrderItem,
@@ -241,36 +240,6 @@ export async function closeTableAction(_state: ActionState, formData: FormData):
         result.closedOrders > 1 ? "s" : ""
       }).`,
     };
-  } catch (error) {
-    return actionError(error);
-  }
-}
-
-/** Registra um pagamento parcial da mesa: lança no caixa sem fechar nenhuma comanda. */
-export async function createTablePartialPaymentAction(
-  _state: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  try {
-    const actor = await requireActor();
-    const method = String(formData.get("paymentMethod") ?? "");
-    if (!isPaymentMethod(method)) {
-      return { error: "Escolha a forma de pagamento." };
-    }
-    const amount = String(formData.get("amount") ?? "").replace(",", ".");
-    const payment = await createTablePartialPayment(
-      actor,
-      String(formData.get("tableId") ?? ""),
-      amount,
-      method,
-    );
-    revalidatePath("/painel");
-    revalidatePath("/painel/pedidos");
-    revalidatePath("/painel/mesas");
-    revalidatePath("/painel/caixa");
-    revalidatePath("/painel/relatorios");
-    revalidatePath("/garcom");
-    return { success: `${formatMoney(payment.totalAmount)} recebido e lançado no caixa.` };
   } catch (error) {
     return actionError(error);
   }

@@ -31,9 +31,6 @@ export async function getReport(actor: Actor, from: string, to: string) {
       and(
         eq(orders.establishmentId, actor.establishmentId),
         eq(orders.status, "closed"),
-        // Pagamento parcial de mesa é um lançamento de caixa, não uma venda — já entra no "inflow"
-        // abaixo (via cash_movements); contar aqui também duplicaria a receita.
-        eq(orders.isTablePayment, false),
         gte(orders.closedAt, start),
         lte(orders.closedAt, end),
       ),
@@ -130,8 +127,6 @@ export async function getSalesByChannel(actor: Actor, from: string, to: string) 
       and(
         eq(orders.establishmentId, actor.establishmentId),
         eq(orders.status, "closed"),
-        // Pagamento parcial de mesa não é uma venda por canal — já está contado no total do pedido.
-        eq(orders.isTablePayment, false),
         gte(orders.closedAt, start),
         lte(orders.closedAt, end),
       ),

@@ -5,12 +5,11 @@ import { connection } from "next/server";
 import { LiveRefresh } from "@/components/shared/live-refresh";
 import { TablesFloor, type FloorOrder, type FloorTable } from "@/components/tables/tables-floor";
 import { listProducts } from "@/modules/catalog/service";
-import { getTableOutstandingBalance, listActiveOrders } from "@/modules/orders/service";
+import { listActiveOrders } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
 import { requirePageActor } from "@/server/context";
-import { fromCents } from "@/server/money";
 
 export default function TablesPage() {
   return (
@@ -57,21 +56,12 @@ async function Tables() {
     ordersByTable.set(order.tableId, current);
   }
 
-  // Quanto já foi pago em pagamentos parciais da rodada atual de cada mesa ocupada (pra mostrar
-  // "já pago/restante" e descontar do fechamento).
-  const occupiedTableIds = [...ordersByTable.keys()];
-  const balances = await Promise.all(
-    occupiedTableIds.map((tableId) => getTableOutstandingBalance(actor.establishmentId, tableId)),
-  );
-  const paidByTable = new Map(occupiedTableIds.map((tableId, index) => [tableId, balances[index].paidCents]));
-
   const floor: FloorTable[] = tables
     .filter((table) => !table.deletedAt || ordersByTable.has(table.id))
     .map((table) => ({
       id: table.id,
       name: table.name,
       orders: ordersByTable.get(table.id) ?? [],
-      partialPaidAmount: fromCents(paidByTable.get(table.id) ?? 0),
     }));
 
   return (

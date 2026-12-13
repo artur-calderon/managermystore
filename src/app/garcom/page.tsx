@@ -9,12 +9,11 @@ import { emptyConfig } from "@/lib/product-config";
 import { db } from "@/lib/db";
 import { listCategories, listProducts } from "@/modules/catalog/service";
 import { loadProductConfigs } from "@/modules/catalog/variations";
-import { getTableOutstandingBalance, listActiveOrders } from "@/modules/orders/service";
+import { listActiveOrders } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
 import { requirePageActor } from "@/server/context";
-import { fromCents } from "@/server/money";
 
 export default function WaiterPage() {
   return (
@@ -90,14 +89,6 @@ async function Waiter() {
     }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
-  // Quanto já foi pago em pagamentos parciais da rodada atual de cada mesa ocupada (pra mostrar
-  // "já pago/restante" e descontar do fechamento).
-  const occupiedTableIds = [...ordersByTable.keys()];
-  const balances = await Promise.all(
-    occupiedTableIds.map((tableId) => getTableOutstandingBalance(actor.establishmentId, tableId)),
-  );
-  const paidByTable = new Map(occupiedTableIds.map((tableId, index) => [tableId, balances[index].paidCents]));
-
   const waiterTables: WaiterTable[] = tables
     .filter((table) => !table.deletedAt)
     .map((table) => ({
@@ -107,7 +98,6 @@ async function Waiter() {
       environmentId: table.environmentId,
       environmentName: table.environmentName,
       orders: (ordersByTable.get(table.id) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
-      partialPaidAmount: fromCents(paidByTable.get(table.id) ?? 0),
     }));
 
   const waiterProducts: WaiterProduct[] = products.map((product) => ({
