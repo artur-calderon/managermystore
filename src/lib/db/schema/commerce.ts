@@ -403,6 +403,48 @@ export const orderItems = pgTable(
     check("order_items_price_check", sql`${table.unitPrice} >= 0`),
     check("order_items_cost_check", sql`${table.unitCost} is null or ${table.unitCost} >= 0`),
     index("order_items_establishment_product_idx").on(table.establishmentId, table.productId),
+    // Usada por order_item_payments (FK composta) para referenciar o item já validando a loja.
+    unique("order_items_establishment_id_key").on(table.establishmentId, table.id),
+  ],
+);
+
+export const orderItemPayments = pgTable(
+  "order_item_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    establishmentId: uuid("establishment_id")
+      .notNull()
+      .references(() => establishments.id, { onDelete: "restrict" }),
+    orderItemId: uuid("order_item_id").notNull(),
+    // Quantas unidades desse item foram pagas neste lançamento (pode ser menos que o total do item,
+    // quando pessoas diferentes na mesma mesa pagam partes diferentes da conta).
+    quantity: integer("quantity").notNull(),
+    // Valor cobrado por essas unidades (preço do item no momento do pagamento parcial).
+    amount: money("amount").notNull(),
+    paymentMethod: text("payment_method").notNull(),
+    createdByUserId: uuid("created_by_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.establishmentId, table.orderItemId],
+      foreignColumns: [orderItems.establishmentId, orderItems.id],
+      name: "order_item_payments_item_establishment_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.establishmentId, table.createdByUserId],
+      foreignColumns: [establishmentMembers.establishmentId, establishmentMembers.userId],
+      name: "order_item_payments_member_establishment_fk",
+    }).onDelete("restrict"),
+    check("order_item_payments_quantity_check", sql`${table.quantity} > 0`),
+    check("order_item_payments_amount_check", sql`${table.amount} > 0`),
+    check(
+      "order_item_payments_payment_method_check",
+      sql`${table.paymentMethod} in ('cash', 'pix', 'credit_card', 'debit_card', 'meal_voucher')`,
+    ),
+    index("order_item_payments_item_idx").on(table.orderItemId),
   ],
 );
 

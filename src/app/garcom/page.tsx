@@ -9,7 +9,7 @@ import { emptyConfig } from "@/lib/product-config";
 import { db } from "@/lib/db";
 import { listCategories, listProducts } from "@/modules/catalog/service";
 import { loadProductConfigs } from "@/modules/catalog/variations";
-import { listActiveOrders } from "@/modules/orders/service";
+import { getTablePaymentInfo, listActiveOrders } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
@@ -89,6 +89,13 @@ async function Waiter() {
     }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
+  const occupiedTableIds = [...ordersByTable.keys()];
+  const paymentInfos = await Promise.all(
+    occupiedTableIds.map((tableId) => getTablePaymentInfo(actor.establishmentId, tableId)),
+  );
+  const paymentInfoByTable = new Map(occupiedTableIds.map((tableId, index) => [tableId, paymentInfos[index]]));
+  const emptyPaymentInfo = { remainingAmount: "0.00", paidAmount: "0.00", totalAmount: "0.00", groups: [] };
+
   const waiterTables: WaiterTable[] = tables
     .filter((table) => !table.deletedAt)
     .map((table) => ({
@@ -97,6 +104,7 @@ async function Waiter() {
       capacity: table.capacity,
       environmentId: table.environmentId,
       environmentName: table.environmentName,
+      paymentInfo: paymentInfoByTable.get(table.id) ?? emptyPaymentInfo,
       orders: (ordersByTable.get(table.id) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     }));
 

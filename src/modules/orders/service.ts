@@ -5,6 +5,7 @@ import {
   deliverySettings,
   diningTables,
   establishments,
+  orderItemPayments,
   orderItems,
   orders,
   products,
@@ -22,6 +23,7 @@ import { transaction } from "@/server/transaction";
 import { recordSale } from "@/modules/cash/service";
 import { canCloseFrom } from "@/lib/order-closing";
 import { isPaymentMethod } from "@/lib/payment-methods";
+import { groupOrderItems, itemDetailWanted, itemTitle } from "@/lib/order-item-options";
 
 const kitchenTransitions: Partial<Record<OrderStatus, OrderStatus>> = {
   pending: "preparing",
@@ -387,6 +389,7 @@ export async function removeOrderItem(actor: Actor, orderId: string, itemId: str
 
   return transaction(async (tx) => {
     const order = await lockPendingOrder(tx, actor.establishmentId, orderId);
+    await assertItemNotPaid(tx, actor.establishmentId, itemId);
     const removed = await tx
       .delete(orderItems)
       .where(
@@ -421,6 +424,8 @@ export async function cancelOrderItem(actor: Actor, orderId: string, itemId: str
     if (order.status === "closed" || order.status === "cancelled") {
       throw new AppError("final_order", "Pedidos fechados ou cancelados não podem ser alterados.");
     }
+
+    await assertItemNotPaid(tx, actor.establishmentId, itemId);
 
     const [cancelled] = await tx
       .update(orderItems)
@@ -457,6 +462,8 @@ export async function swapOrderItem(actor: Actor, orderId: string, itemId: strin
     if (order.status === "closed" || order.status === "cancelled") {
       throw new AppError("final_order", "Pedidos fechados ou cancelados não podem ser alterados.");
     }
+
+    await assertItemNotPaid(tx, actor.establishmentId, itemId);
 
     const [newProduct] = await tx
       .select({ name: products.name })
@@ -591,9 +598,15 @@ export async function closeOrder(actor: Actor, orderId: string, paymentMethod?: 
     }
 
     const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
-    if (toCents(totalAmount) <= 0) {
+    const totalCents = toCents(totalAmount);
+    if (totalCents <= 0) {
       throw new AppError("empty_order", "O pedido não tem valor para lançar no caixa.");
     }
+
+    // Desconta o que já foi recebido em pagamentos parciais por item, pra não lançar duas vezes o
+    // mesmo dinheiro no caixa.
+    const alreadyPaidCents = await paidAmountCentsForOrder(tx, actor.establishmentId, order.id);
+    const toRecordCents = Math.max(0, totalCents - alreadyPaidCents);
 
     const [updated] = await tx
       .update(orders)
@@ -601,13 +614,15 @@ export async function closeOrder(actor: Actor, orderId: string, paymentMethod?: 
       .where(eq(orders.id, order.id))
       .returning();
 
-    await recordSale(tx, {
-      establishmentId: actor.establishmentId,
-      orderId: order.id,
-      amount: totalAmount,
-      userId: actor.userId,
-      paymentMethod: method,
-    });
+    if (toRecordCents > 0) {
+      await recordSale(tx, {
+        establishmentId: actor.establishmentId,
+        orderId: order.id,
+        amount: fromCents(toRecordCents),
+        userId: actor.userId,
+        paymentMethod: method,
+      });
+    }
 
     return updated;
   });
@@ -639,26 +654,34 @@ export async function closeTable(actor: Actor, tableId: string, paymentMethod: P
       throw new AppError("empty_order", "Não há conta aberta nesta mesa.");
     }
 
-    let totalCents = 0;
+    let recordedCents = 0;
     let closedCount = 0;
     for (const order of closable) {
       const totalAmount = await recomputeTotal(tx, actor.establishmentId, order.id);
-      if (toCents(totalAmount) <= 0) continue;
+      const totalCents = toCents(totalAmount);
+      if (totalCents <= 0) continue;
+
+      // Desconta o que já foi recebido em pagamentos parciais por item, pra não lançar duas vezes
+      // o mesmo dinheiro no caixa.
+      const alreadyPaidCents = await paidAmountCentsForOrder(tx, actor.establishmentId, order.id);
+      const toRecordCents = Math.max(0, totalCents - alreadyPaidCents);
 
       await tx
         .update(orders)
         .set({ status: "closed", totalAmount, paymentMethod, closedAt: new Date() })
         .where(eq(orders.id, order.id));
 
-      await recordSale(tx, {
-        establishmentId: actor.establishmentId,
-        orderId: order.id,
-        amount: totalAmount,
-        userId: actor.userId,
-        paymentMethod,
-      });
+      if (toRecordCents > 0) {
+        await recordSale(tx, {
+          establishmentId: actor.establishmentId,
+          orderId: order.id,
+          amount: fromCents(toRecordCents),
+          userId: actor.userId,
+          paymentMethod,
+        });
+      }
 
-      totalCents += toCents(totalAmount);
+      recordedCents += toRecordCents;
       closedCount += 1;
     }
 
@@ -666,7 +689,7 @@ export async function closeTable(actor: Actor, tableId: string, paymentMethod: P
       throw new AppError("empty_order", "O pedido não tem valor para lançar no caixa.");
     }
 
-    return { closedOrders: closedCount, totalAmount: fromCents(totalCents) };
+    return { closedOrders: closedCount, totalAmount: fromCents(recordedCents) };
   });
 }
 
@@ -811,6 +834,16 @@ async function addItem(tx: Tx, establishmentId: string, orderId: string, item: I
   const quantity = mode === "add" ? previous + item.quantity : item.quantity;
   const delta = quantity - previous;
 
+  if (existing && mode === "set") {
+    const paidQuantity = (await paidQuantitiesByItem(tx, establishmentId, [existing.id])).get(existing.id) ?? 0;
+    if (quantity < paidQuantity) {
+      throw new AppError(
+        "item_partially_paid",
+        `Este item já teve ${paidQuantity} unidade(s) paga(s) em parcial — não é possível reduzir abaixo disso.`,
+      );
+    }
+  }
+
   if (delta > product.stockQuantity) {
     throw new AppError("out_of_stock", stockMessage(product.name, product.stockQuantity));
   }
@@ -904,4 +937,307 @@ async function recomputeTotal(
     .where(and(eq(orders.id, orderId), eq(orders.establishmentId, establishmentId)));
 
   return total;
+}
+
+/** Quantas unidades de cada item (dos ids informados) já foram pagas em pagamentos parciais. */
+async function paidQuantitiesByItem(tx: Tx | typeof db, establishmentId: string, itemIds: string[]) {
+  if (itemIds.length === 0) return new Map<string, number>();
+
+  const rows = await tx
+    .select({
+      orderItemId: orderItemPayments.orderItemId,
+      quantity: sql<number>`sum(${orderItemPayments.quantity})::int`,
+    })
+    .from(orderItemPayments)
+    .where(
+      and(eq(orderItemPayments.establishmentId, establishmentId), inArray(orderItemPayments.orderItemId, itemIds)),
+    )
+    .groupBy(orderItemPayments.orderItemId);
+
+  return new Map(rows.map((row) => [row.orderItemId, row.quantity]));
+}
+
+/** Quanto já foi recebido (em dinheiro) via pagamentos parciais dos itens de um pedido. */
+async function paidAmountCentsForOrder(tx: Tx | typeof db, establishmentId: string, orderId: string) {
+  const [row] = await tx
+    .select({ total: sql<string>`coalesce(sum(${orderItemPayments.amount}), 0)::text` })
+    .from(orderItemPayments)
+    .innerJoin(
+      orderItems,
+      and(eq(orderItems.id, orderItemPayments.orderItemId), eq(orderItems.establishmentId, orderItemPayments.establishmentId)),
+    )
+    .where(and(eq(orderItemPayments.establishmentId, establishmentId), eq(orderItems.orderId, orderId)));
+
+  return toCents(row?.total ?? "0");
+}
+
+/** Bloqueia cancelar/trocar um item que já teve alguma unidade paga em pagamento parcial. */
+async function assertItemNotPaid(tx: Tx, establishmentId: string, itemId: string) {
+  const paidQuantity = (await paidQuantitiesByItem(tx, establishmentId, [itemId])).get(itemId) ?? 0;
+  if (paidQuantity > 0) {
+    throw new AppError(
+      "item_partially_paid",
+      `Este item já teve ${paidQuantity} unidade(s) paga(s) em parcial — não é possível cancelar.`,
+    );
+  }
+}
+
+export type TablePaymentGroup = {
+  key: string;
+  title: string;
+  detail: string;
+  remainingQuantity: number;
+  remainingAmount: string;
+};
+
+/**
+ * Estado de pagamento da mesa: total da conta, quanto já foi recebido (em pagamentos parciais por
+ * item) e quanto ainda falta — além dos grupos de itens ainda em aberto, prontos pro modal de
+ * pagamento parcial (mesmo agrupamento usado na comanda: mesmo produto + variação/opções/observação).
+ */
+export async function getTablePaymentInfo(establishmentId: string, tableId: string) {
+  const tableOrders = await db
+    .select()
+    .from(orders)
+    .where(
+      and(
+        eq(orders.establishmentId, establishmentId),
+        eq(orders.tableId, tableId),
+        inArray(orders.status, activeOrderStatuses),
+      ),
+    );
+
+  const closable = tableOrders.filter(canCloseFrom);
+  if (closable.length === 0) {
+    return { totalAmount: "0.00", paidAmount: "0.00", remainingAmount: "0.00", groups: [] as TablePaymentGroup[] };
+  }
+
+  const ordersById = new Map(closable.map((order) => [order.id, order]));
+  const orderIds = closable.map((order) => order.id);
+  const totalCents = closable.reduce((sum, order) => sum + toCents(order.totalAmount), 0);
+
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(
+      and(
+        eq(orderItems.establishmentId, establishmentId),
+        inArray(orderItems.orderId, orderIds),
+        isNull(orderItems.cancelledAt),
+      ),
+    )
+    .orderBy(orderItems.createdAt);
+
+  if (items.length === 0) {
+    return {
+      totalAmount: fromCents(totalCents),
+      paidAmount: "0.00",
+      remainingAmount: fromCents(totalCents),
+      groups: [] as TablePaymentGroup[],
+    };
+  }
+
+  const paidMap = await paidQuantitiesByItem(
+    db,
+    establishmentId,
+    items.map((item) => item.id),
+  );
+
+  let paidCents = 0;
+  const withRemaining = items.map((item) => {
+    const paidQuantity = paidMap.get(item.id) ?? 0;
+    paidCents += paidQuantity * toCents(item.unitPrice);
+    return {
+      ...item,
+      remainingQuantity: item.quantity - paidQuantity,
+      orderStatus: ordersById.get(item.orderId)?.status ?? "",
+    };
+  });
+
+  const byId = new Map(withRemaining.map((item) => [item.id, item]));
+  const groups = groupOrderItems(
+    withRemaining
+      .filter((item) => item.remainingQuantity > 0)
+      .map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        title: itemTitle(item),
+        detail: itemDetailWanted(item),
+        quantity: item.remainingQuantity,
+        status: item.orderStatus,
+        cancelledAt: null,
+      })),
+  );
+
+  const paymentGroups: TablePaymentGroup[] = groups.map((group) => ({
+    key: group.key,
+    title: group.items[0].title,
+    detail: group.items[0].detail,
+    remainingQuantity: group.quantity,
+    remainingAmount: fromCents(
+      group.items.reduce((sum, grouped) => {
+        const original = byId.get(grouped.id)!;
+        return sum + toCents(original.unitPrice) * original.remainingQuantity;
+      }, 0),
+    ),
+  }));
+
+  return {
+    totalAmount: fromCents(totalCents),
+    paidAmount: fromCents(paidCents),
+    remainingAmount: fromCents(Math.max(0, totalCents - paidCents)),
+    groups: paymentGroups,
+  };
+}
+
+/**
+ * Recebe o pagamento de itens específicos da mesa (parcial): o garçom seleciona, por grupo de item
+ * (mesmo produto/variação/opções), quantas unidades a pessoa está pagando agora. Lança um único
+ * valor no caixa (sem vincular a um pedido específico — pode cobrir itens de rodadas diferentes) e
+ * marca essas unidades como pagas, pra não serem cobradas de novo nem no próximo pagamento parcial
+ * nem no fechamento final da mesa/pedido.
+ */
+export async function payOrderItems(
+  actor: Actor,
+  tableId: string,
+  selections: { key: string; quantity: number }[],
+  paymentMethod: PaymentMethod,
+) {
+  assertCan(actor.role, "orders.close");
+
+  const cleaned = selections.filter((selection) => Number.isInteger(selection.quantity) && selection.quantity > 0);
+  if (cleaned.length === 0) {
+    throw new AppError("empty_selection", "Selecione ao menos um item para receber.");
+  }
+
+  return transaction(async (tx) => {
+    const tableOrders = await tx
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.establishmentId, actor.establishmentId),
+          eq(orders.tableId, tableId),
+          inArray(orders.status, activeOrderStatuses),
+        ),
+      )
+      .for("update");
+
+    const closable = tableOrders.filter(canCloseFrom);
+    if (closable.length === 0) {
+      throw new AppError("empty_order", "Não há conta aberta nesta mesa.");
+    }
+
+    const ordersById = new Map(closable.map((order) => [order.id, order]));
+    const orderIds = closable.map((order) => order.id);
+
+    const items = await tx
+      .select()
+      .from(orderItems)
+      .where(
+        and(
+          eq(orderItems.establishmentId, actor.establishmentId),
+          inArray(orderItems.orderId, orderIds),
+          isNull(orderItems.cancelledAt),
+        ),
+      )
+      .orderBy(orderItems.createdAt)
+      .for("update");
+
+    if (items.length === 0) {
+      throw new AppError("empty_order", "Não há itens em aberto nesta mesa.");
+    }
+
+    const paidMap = await paidQuantitiesByItem(
+      tx,
+      actor.establishmentId,
+      items.map((item) => item.id),
+    );
+
+    const withRemaining = items.map((item) => ({
+      ...item,
+      remainingQuantity: item.quantity - (paidMap.get(item.id) ?? 0),
+      orderStatus: ordersById.get(item.orderId)?.status ?? "",
+    }));
+
+    const groups = groupOrderItems(
+      withRemaining
+        .filter((item) => item.remainingQuantity > 0)
+        .map((item) => ({
+          id: item.id,
+          productId: item.productId,
+          title: itemTitle(item),
+          detail: itemDetailWanted(item),
+          quantity: item.remainingQuantity,
+          status: item.orderStatus,
+          cancelledAt: null,
+        })),
+    );
+
+    const groupsByKey = new Map(groups.map((group) => [group.key, group]));
+    const itemsById = new Map(withRemaining.map((item) => [item.id, item]));
+
+    const paymentRows: (typeof orderItemPayments.$inferInsert)[] = [];
+    let totalCents = 0;
+
+    for (const selection of cleaned) {
+      const group = groupsByKey.get(selection.key);
+      if (!group || group.quantity < selection.quantity) {
+        throw new AppError(
+          "amount_exceeds_balance",
+          "A quantidade selecionada não confere mais com o que está em aberto — atualize a tela e tente de novo.",
+        );
+      }
+
+      // Abate das unidades mais antigas primeiro (determinístico; é o mesmo produto, não importa
+      // qual unidade física foi pra qual pessoa).
+      let toAllocate = selection.quantity;
+      for (const grouped of group.items) {
+        if (toAllocate <= 0) break;
+        const item = itemsById.get(grouped.id)!;
+        const take = Math.min(toAllocate, item.remainingQuantity);
+        if (take <= 0) continue;
+
+        const amountCents = toCents(item.unitPrice) * take;
+        totalCents += amountCents;
+        paymentRows.push({
+          establishmentId: actor.establishmentId,
+          orderItemId: item.id,
+          quantity: take,
+          amount: fromCents(amountCents),
+          paymentMethod,
+          createdByUserId: actor.userId,
+        });
+
+        item.remainingQuantity -= take;
+        toAllocate -= take;
+      }
+    }
+
+    if (paymentRows.length === 0 || totalCents <= 0) {
+      throw new AppError("empty_selection", "Selecione ao menos um item para receber.");
+    }
+
+    await tx.insert(orderItemPayments).values(paymentRows);
+
+    const [table] = await tx
+      .select({ name: diningTables.name })
+      .from(diningTables)
+      .where(and(eq(diningTables.id, tableId), eq(diningTables.establishmentId, actor.establishmentId)))
+      .limit(1);
+
+    // Lançamento único no caixa: sem vincular a um pedido específico (pode cobrir itens de mais de
+    // uma rodada/pedido da mesma mesa); a constraint do caixa só permite uma entrada "in" por pedido
+    // (a do fechamento), então o pagamento parcial fica à parte, rastreável por order_item_payments.
+    await recordSale(tx, {
+      establishmentId: actor.establishmentId,
+      orderId: null,
+      amount: fromCents(totalCents),
+      userId: actor.userId,
+      paymentMethod,
+      description: `Pagamento parcial de itens${table ? ` — ${table.name}` : ""}`,
+    });
+
+    return { amount: fromCents(totalCents) };
+  });
 }

@@ -17,6 +17,7 @@ import {
   createCounterOrder,
   createWaiterOrder,
   dispatchOrder,
+  payOrderItems,
   removeOrderItem,
   swapOrderItem,
   upsertOrderItem,
@@ -240,6 +241,46 @@ export async function closeTableAction(_state: ActionState, formData: FormData):
         result.closedOrders > 1 ? "s" : ""
       }).`,
     };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/**
+ * Recebe o pagamento de itens selecionados da mesa (parcial, por pessoa). `selections` chega como
+ * JSON: lista de { key, quantity } — key é o identificador do grupo de itens (mesmo produto/
+ * variação/opções), igual ao que a tela recebeu de `getTablePaymentInfo`.
+ */
+export async function payTableItemsAction(_state: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const actor = await requireActor();
+    const method = String(formData.get("paymentMethod") ?? "");
+    if (!isPaymentMethod(method)) {
+      return { error: "Escolha a forma de pagamento." };
+    }
+
+    let selections: { key: string; quantity: number }[];
+    try {
+      const parsed = JSON.parse(String(formData.get("selections") ?? "[]"));
+      if (!Array.isArray(parsed)) throw new Error("invalid");
+      selections = parsed
+        .filter(
+          (entry): entry is { key: string; quantity: number } =>
+            entry && typeof entry.key === "string" && Number.isFinite(entry.quantity),
+        )
+        .map((entry) => ({ key: entry.key, quantity: Math.trunc(entry.quantity) }));
+    } catch {
+      return { error: "Seleção inválida." };
+    }
+
+    const result = await payOrderItems(actor, String(formData.get("tableId") ?? ""), selections, method);
+    revalidatePath("/painel");
+    revalidatePath("/painel/pedidos");
+    revalidatePath("/painel/mesas");
+    revalidatePath("/painel/caixa");
+    revalidatePath("/painel/relatorios");
+    revalidatePath("/garcom");
+    return { success: `${formatMoney(result.amount)} recebido e lançado no caixa.` };
   } catch (error) {
     return actionError(error);
   }

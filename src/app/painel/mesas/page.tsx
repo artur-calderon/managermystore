@@ -5,7 +5,7 @@ import { connection } from "next/server";
 import { LiveRefresh } from "@/components/shared/live-refresh";
 import { TablesFloor, type FloorOrder, type FloorTable } from "@/components/tables/tables-floor";
 import { listProducts } from "@/modules/catalog/service";
-import { listActiveOrders } from "@/modules/orders/service";
+import { getTablePaymentInfo, listActiveOrders } from "@/modules/orders/service";
 import { listTables } from "@/modules/tables/service";
 import { getEstablishmentForActor } from "@/modules/tenancy/service";
 import { can } from "@/server/authorization";
@@ -56,12 +56,20 @@ async function Tables() {
     ordersByTable.set(order.tableId, current);
   }
 
+  const occupiedTableIds = [...ordersByTable.keys()];
+  const paymentInfos = await Promise.all(
+    occupiedTableIds.map((tableId) => getTablePaymentInfo(actor.establishmentId, tableId)),
+  );
+  const paymentInfoByTable = new Map(occupiedTableIds.map((tableId, index) => [tableId, paymentInfos[index]]));
+  const emptyPaymentInfo = { remainingAmount: "0.00", paidAmount: "0.00", totalAmount: "0.00", groups: [] };
+
   const floor: FloorTable[] = tables
     .filter((table) => !table.deletedAt || ordersByTable.has(table.id))
     .map((table) => ({
       id: table.id,
       name: table.name,
       orders: ordersByTable.get(table.id) ?? [],
+      paymentInfo: paymentInfoByTable.get(table.id) ?? emptyPaymentInfo,
     }));
 
   return (

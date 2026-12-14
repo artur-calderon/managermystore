@@ -16,6 +16,7 @@ import { deactivateTableAction, updateTableAction } from "@/modules/tables/actio
 import { groupOrderItems } from "@/lib/order-item-options";
 import { CancelOrderForm } from "@/components/orders/cancel-order-form";
 import { CloseTableForm } from "@/components/orders/close-table-form";
+import { PartialItemPaymentForm, type PaymentGroup } from "@/components/orders/partial-item-payment-form";
 import { SplitBillCalculator } from "@/components/orders/split-bill-calculator";
 import { formatMoney } from "@/server/money";
 
@@ -45,6 +46,8 @@ export type FloorTable = {
   id: string;
   name: string;
   orders: FloorOrder[];
+  /** Quanto ainda falta pagar (já descontando pagamentos parciais por item) e os grupos de itens em aberto. */
+  paymentInfo: { remainingAmount: string; groups: PaymentGroup[] };
 };
 
 type ProductOption = { id: string; name: string };
@@ -273,7 +276,10 @@ function TableDetail({
   const mergedGroups = groupOrderItems(mergedItems.map((item) => ({ ...item, title: item.productName })));
   const pendingOrder = table.orders.find((order) => order.status === "pending");
   const total = tableTotal(table);
+  const remaining = Number(table.paymentInfo.remainingAmount);
+  const paidAmount = total - remaining;
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+  const [payingPartial, setPayingPartial] = useState(false);
   const [splitting, setSplitting] = useState(false);
 
   /** "22:11 · há 8 min" — hora do lançamento e tempo decorrido. */
@@ -472,9 +478,15 @@ function TableDetail({
               })
             )}
           </ul>
+          {paidAmount > 0 ? (
+            <div className="flex items-baseline justify-between border-t border-outline-variant/20 pt-2 text-body-compact text-tertiary">
+              <span>Já pago (parcial)</span>
+              <span className="font-semibold">− {formatMoney(paidAmount)}</span>
+            </div>
+          ) : null}
           <div className="flex items-baseline justify-between border-t border-outline-variant/20 pt-2">
-            <span className="text-headline-sm font-semibold">Total</span>
-            <span className="text-metric-headline font-semibold text-primary">{formatMoney(total)}</span>
+            <span className="text-headline-sm font-semibold">{paidAmount > 0 ? "Falta pagar" : "Total"}</span>
+            <span className="text-metric-headline font-semibold text-primary">{formatMoney(remaining)}</span>
           </div>
           {pendingOrder && canUpdateItems ? (
             <BoundForm action={upsertItemAction}>
@@ -497,18 +509,37 @@ function TableDetail({
           <div className="grid gap-2">
             {canClose ? (
               <>
-                <CloseTableForm tableId={table.id} total={total} place={table.name} />
-                <button
-                  type="button"
-                  onClick={() => setSplitting((value) => !value)}
-                  className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-label-regular font-medium text-primary"
-                >
-                  <Icon name="groups" className="text-[16px]" />
-                  Dividir conta
-                </button>
+                <CloseTableForm tableId={table.id} total={remaining} place={table.name} />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayingPartial((value) => !value)}
+                    className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-label-regular font-medium text-primary"
+                  >
+                    <Icon name="payments" className="text-[16px]" />
+                    Pagamento parcial
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitting((value) => !value)}
+                    className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary/10 text-label-regular font-medium text-primary"
+                  >
+                    <Icon name="groups" className="text-[16px]" />
+                    Dividir conta
+                  </button>
+                </div>
+                {payingPartial ? (
+                  <div className="rounded-lg border border-outline-variant/30 p-3">
+                    <PartialItemPaymentForm
+                      tableId={table.id}
+                      groups={table.paymentInfo.groups}
+                      onSuccess={() => setPayingPartial(false)}
+                    />
+                  </div>
+                ) : null}
                 {splitting ? (
                   <div className="rounded-lg border border-outline-variant/30 p-3">
-                    <SplitBillCalculator total={total} />
+                    <SplitBillCalculator total={remaining} />
                   </div>
                 ) : null}
               </>

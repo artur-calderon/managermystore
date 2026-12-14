@@ -73,7 +73,10 @@ export async function recordSale(
   tx: Tx,
   input: {
     establishmentId: string;
-    orderId: string;
+    // Nulo para um pagamento parcial de itens que não fecha um pedido específico (pode cobrir
+    // itens de mais de uma rodada da mesma mesa) — a constraint do caixa só permite uma entrada
+    // "in" por pedido (a do fechamento em si).
+    orderId: string | null;
     amount: string;
     userId: string;
     paymentMethod: PaymentMethod;
