@@ -1,5 +1,6 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
+import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import "./globals.css";
 
 const inter = Inter({
@@ -10,6 +11,12 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: "Manager My Store",
   description: "Gestão comercial para estabelecimentos",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "Minha Loja", statusBarStyle: "default" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#ffffff",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -26,6 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="flex min-h-full flex-col bg-surface font-body-default text-body-default text-on-surface">
         {children}
+        <ServiceWorkerRegister />
       </body>
     </html>
   );
