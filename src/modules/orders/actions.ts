@@ -45,12 +45,28 @@ export async function createWaiterOrderAction(
   }
 }
 
+/**
+ * Variação/opções escolhidas vêm como campos opcionais do formulário (preenchidos pela folha de
+ * escolha quando o produto tem variação/adicionais); produto simples não manda nenhum dos dois.
+ */
+function readSelection(formData: FormData) {
+  const variantId = String(formData.get("variantId") ?? "").trim();
+  const optionIds = formData.getAll("optionIds").map(String);
+  const notes = String(formData.get("notes") ?? "").trim();
+  return {
+    variantId: variantId || null,
+    optionIds,
+    notes: notes || null,
+  };
+}
+
 export async function upsertItemAction(_state: ActionState, formData: FormData): Promise<ActionState> {
   try {
     const actor = await requireActor();
     await upsertOrderItem(actor, String(formData.get("orderId")), {
       productId: String(formData.get("productId") ?? ""),
       quantity: Number(formData.get("quantity") ?? 1),
+      ...readSelection(formData),
     });
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
@@ -105,6 +121,7 @@ export async function swapItemAction(_state: ActionState, formData: FormData): P
     await swapOrderItem(actor, String(formData.get("orderId")), String(formData.get("itemId")), {
       productId,
       quantity: Number(formData.get("quantity") ?? 1),
+      ...readSelection(formData),
     });
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");

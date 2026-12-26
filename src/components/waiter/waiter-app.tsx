@@ -8,6 +8,7 @@ import { LiveRefresh } from "@/components/shared/live-refresh";
 import { CloseOrderForm } from "@/components/orders/close-order-form";
 import { CloseTableForm } from "@/components/orders/close-table-form";
 import { CounterSaleModal } from "@/components/orders/counter-sale-modal";
+import { ItemPickerSheet, type ItemPick } from "@/components/orders/item-picker-sheet";
 import { PartialItemPaymentForm, type PaymentGroup } from "@/components/orders/partial-item-payment-form";
 import { SplitBillCalculator } from "@/components/orders/split-bill-calculator";
 import { Icon } from "@/components/ui/icon";
@@ -16,7 +17,7 @@ import { groupOrderItems, itemTitle } from "@/lib/order-item-options";
 import { evaluateSelection, hasChoices, selectionKey, type ProductConfig } from "@/lib/product-config";
 import { cancelItemAction, sendWaiterOrderAction, swapItemAction, upsertItemAction } from "@/modules/orders/actions";
 import { logoutAction } from "@/modules/tenancy/actions";
-import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
+import { BoundForm } from "@/components/shared/form";
 
 export type WaiterOrderStatus = "pending" | "preparing" | "ready";
 
@@ -836,9 +837,33 @@ function CounterOrderCard({
   onClosed: (message: string) => void;
 }) {
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [itemError, setItemError] = useState<string | null>(null);
+  const [sending, startSendingItem] = useTransition();
   const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(order.createdAt)) / 60000));
   const place = `Venda #${order.sequence}${order.customerName ? ` · ${order.customerName}` : ""}`;
   const pending = order.status === "pending";
+
+  function submitPick(pick: ItemPick, itemId?: string) {
+    setItemError(null);
+    startSendingItem(async () => {
+      const formData = new FormData();
+      formData.set("orderId", order.id);
+      if (itemId) formData.set("itemId", itemId);
+      formData.set("productId", pick.productId);
+      formData.set("quantity", String(pick.quantity));
+      if (pick.variantId) formData.set("variantId", pick.variantId);
+      for (const optionId of pick.optionIds) formData.append("optionIds", optionId);
+      if (pick.note) formData.set("notes", pick.note);
+      const result = await (itemId ? swapItemAction : upsertItemAction)(null, formData);
+      if (result?.error) {
+        setItemError(result.error);
+        return;
+      }
+      setAdding(false);
+      setSwappingItemId(null);
+    });
+  }
 
   return (
     <article className="flex flex-col gap-2.5 rounded-xl bg-surface-container-lowest p-3 shadow-sm">
@@ -894,64 +919,27 @@ function CounterOrderCard({
                   </BoundForm>
                 </div>
               ) : null}
-              {swappingItemId === item.id ? (
-                <BoundForm
-                  action={swapItemAction}
-                  className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
-                  onSuccess={() => setSwappingItemId(null)}
-                >
-                  <input type="hidden" name="orderId" value={order.id} />
-                  <input type="hidden" name="itemId" value={item.id} />
-                  <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-                    <option value="">Novo produto</option>
-                    {products.map((product) => (
-                      <option key={product.id} value={product.id}>
-                        {product.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className={`${fieldClassName} w-16`}
-                    name="quantity"
-                    type="number"
-                    min={1}
-                    defaultValue={item.quantity}
-                  />
-                  <SubmitButton
-                    pendingLabel="Trocando…"
-                    className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
-                  >
-                    Confirmar
-                  </SubmitButton>
-                </BoundForm>
-              ) : null}
             </li>
           );
         })}
       </ul>
 
       {pending && canUpdateItems ? (
-        <BoundForm
-          action={upsertItemAction}
-          className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          disabled={sending}
+          className="flex h-9 items-center justify-center gap-1 rounded-lg bg-surface-container-low text-label-regular font-medium text-primary disabled:opacity-60"
         >
-          <input type="hidden" name="orderId" value={order.id} />
-          <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-            <option value="">Adicionar item…</option>
-            {products.map((product) => (
-              <option key={product.id} value={product.id}>
-                {product.name}
-              </option>
-            ))}
-          </select>
-          <input className={`${fieldClassName} w-16`} name="quantity" type="number" min={1} defaultValue={1} />
-          <SubmitButton
-            pendingLabel="Incluindo…"
-            className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
-          >
-            Incluir
-          </SubmitButton>
-        </BoundForm>
+          <Icon name="add" className="text-[16px]" />
+          Incluir item
+        </button>
+      ) : null}
+
+      {itemError ? (
+        <p className="text-label-regular text-error" role="alert">
+          {itemError}
+        </p>
       ) : null}
 
       <div className="flex items-baseline justify-between rounded-lg bg-surface-container-low p-2">
@@ -966,6 +954,25 @@ function CounterOrderCard({
           place={place}
           defaultMethod={order.paymentMethod}
           onSuccess={() => onClosed(`${place}: venda fechada.`)}
+        />
+      ) : null}
+
+      {adding ? (
+        <ItemPickerSheet
+          title="Incluir item"
+          products={products}
+          confirmLabel="Incluir"
+          onClose={() => setAdding(false)}
+          onPick={(pick) => submitPick(pick)}
+        />
+      ) : null}
+      {swappingItemId ? (
+        <ItemPickerSheet
+          title="Trocar produto"
+          products={products}
+          confirmLabel="Confirmar troca"
+          onClose={() => setSwappingItemId(null)}
+          onPick={(pick) => submitPick(pick, swappingItemId)}
         />
       ) : null}
     </article>
@@ -1260,7 +1267,9 @@ function ComandaView({
   const [closingTable, setClosingTable] = useState(false);
   const [payingPartial, setPayingPartial] = useState(false);
   const [splitting, setSplitting] = useState(false);
-  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+  const [swapping, setSwapping] = useState<{ orderId: string; itemId: string } | null>(null);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [swapSending, startSwapSending] = useTransition();
   const sentTotal = table.orders.reduce((sum, order) => sum + order.totalAmount, 0);
   const remaining = Number(table.paymentInfo.remainingAmount);
   const paidAmount = sentTotal - remaining;
@@ -1284,6 +1293,28 @@ function ComandaView({
     const text = `+ ${tag}`;
     if (notes.includes(text)) return;
     onNotes(notes.trim() ? `${notes.trim()} • ${text}` : text);
+  }
+
+  function submitSwap(pick: ItemPick) {
+    if (!swapping) return;
+    const { orderId, itemId } = swapping;
+    setSwapError(null);
+    startSwapSending(async () => {
+      const formData = new FormData();
+      formData.set("orderId", orderId);
+      formData.set("itemId", itemId);
+      formData.set("productId", pick.productId);
+      formData.set("quantity", String(pick.quantity));
+      if (pick.variantId) formData.set("variantId", pick.variantId);
+      for (const optionId of pick.optionIds) formData.append("optionIds", optionId);
+      if (pick.note) formData.set("notes", pick.note);
+      const result = await swapItemAction(null, formData);
+      if (result?.error) {
+        setSwapError(result.error);
+        return;
+      }
+      setSwapping(null);
+    });
   }
 
   /** "22:11 · há 8 min" — hora do lançamento e tempo decorrido. */
@@ -1322,8 +1353,9 @@ function ComandaView({
           <div className="flex items-center gap-2 pl-0.5">
             <button
               type="button"
-              onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
-              className="h-7 rounded-lg bg-primary/10 px-2.5 text-label-micro font-medium text-primary"
+              onClick={() => setSwapping({ orderId: item.orderId, itemId: item.id })}
+              disabled={swapSending}
+              className="h-7 rounded-lg bg-primary/10 px-2.5 text-label-micro font-medium text-primary disabled:opacity-60"
             >
               Trocar produto
             </button>
@@ -1338,37 +1370,6 @@ function ComandaView({
               </button>
             </BoundForm>
           </div>
-        ) : null}
-        {swappingItemId === item.id ? (
-          <BoundForm
-            action={swapItemAction}
-            className="flex flex-wrap items-center gap-1.5 pt-1"
-            onSuccess={() => setSwappingItemId(null)}
-          >
-            <input type="hidden" name="orderId" value={item.orderId} />
-            <input type="hidden" name="itemId" value={item.id} />
-            <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-              <option value="">Novo produto</option>
-              {products.map((product) => (
-                <option key={product.id} value={product.id}>
-                  {product.name}
-                </option>
-              ))}
-            </select>
-            <input
-              className={`${fieldClassName} w-16`}
-              name="quantity"
-              type="number"
-              min={1}
-              defaultValue={item.quantity}
-            />
-            <SubmitButton
-              pendingLabel="Trocando…"
-              className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
-            >
-              Confirmar
-            </SubmitButton>
-          </BoundForm>
         ) : null}
       </div>
     );
@@ -1773,6 +1774,21 @@ function ComandaView({
           O pedido aparece em Pedidos, na coluna Novos.
         </p>
       </div>
+
+      {swapError ? (
+        <p className="px-margin-mobile text-label-regular text-error md:px-0" role="alert">
+          {swapError}
+        </p>
+      ) : null}
+      {swapping ? (
+        <ItemPickerSheet
+          title="Trocar produto"
+          products={products}
+          confirmLabel="Confirmar troca"
+          onClose={() => setSwapping(null)}
+          onPick={submitSwap}
+        />
+      ) : null}
     </div>
   );
 }

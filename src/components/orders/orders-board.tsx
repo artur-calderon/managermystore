@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 import { CounterSaleModal, type CounterSaleProduct } from "@/components/orders/counter-sale-modal";
+import { ItemPickerSheet, type ItemPick } from "@/components/orders/item-picker-sheet";
 import { Icon } from "@/components/ui/icon";
 import {
   advanceOrderAction,
@@ -124,6 +125,9 @@ export function OrdersBoard({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
+  const [addingItem, setAddingItem] = useState(false);
+  const [itemError, setItemError] = useState<string | null>(null);
+  const [itemSending, startItemSending] = useTransition();
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -145,6 +149,29 @@ export function OrdersBoard({
   }, [channel, orders, query]);
 
   const selected = orders.find((order) => order.id === selectedId) ?? null;
+
+  function submitItemPick(pick: ItemPick, itemId?: string) {
+    if (!selected) return;
+    setItemError(null);
+    startItemSending(async () => {
+      const formData = new FormData();
+      formData.set("orderId", selected.id);
+      if (itemId) formData.set("itemId", itemId);
+      formData.set("productId", pick.productId);
+      formData.set("quantity", String(pick.quantity));
+      if (pick.variantId) formData.set("variantId", pick.variantId);
+      for (const optionId of pick.optionIds) formData.append("optionIds", optionId);
+      if (pick.note) formData.set("notes", pick.note);
+      const result = await (itemId ? swapItemAction : upsertItemAction)(null, formData);
+      if (result?.error) {
+        setItemError(result.error);
+        return;
+      }
+      setAddingItem(false);
+      setSwappingItemId(null);
+    });
+  }
+
   const activeCount = orders.filter((order) => order.status !== "closed" && order.status !== "cancelled").length;
   const counts = {
     all: orders.length,
@@ -452,34 +479,6 @@ export function OrdersBoard({
                           </BoundForm>
                         </div>
                       ) : null}
-                      {swappingItemId === item.id ? (
-                        <BoundForm
-                          action={swapItemAction}
-                          className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
-                          onSuccess={() => setSwappingItemId(null)}
-                        >
-                          <input type="hidden" name="orderId" value={selected.id} />
-                          <input type="hidden" name="itemId" value={item.id} />
-                          <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
-                            <option value="">Novo produto</option>
-                            {products.map((product) => (
-                              <option key={product.id} value={product.id}>
-                                {product.name}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            className={`${fieldClassName} w-16`}
-                            name="quantity"
-                            type="number"
-                            min={1}
-                            defaultValue={item.quantity}
-                          />
-                          <SubmitButton pendingLabel="Trocando…" className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary">
-                            Confirmar troca
-                          </SubmitButton>
-                        </BoundForm>
-                      ) : null}
                     </li>
                   );
                 })
@@ -496,18 +495,20 @@ export function OrdersBoard({
               <span className="text-primary">{formatMoney(selected.totalAmount)}</span>
             </div>
             {selected.status === "pending" && canUpdateItems ? (
-              <BoundForm action={upsertItemAction}>
-                <input type="hidden" name="orderId" value={selected.id} />
-                <select className={fieldClassName} name="productId" required>
-                  {products.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.name}
-                    </option>
-                  ))}
-                </select>
-                <input className={fieldClassName} name="quantity" type="number" min={1} defaultValue={1} />
-                <SubmitButton pendingLabel="Incluindo…">Incluir ou alterar item</SubmitButton>
-              </BoundForm>
+              <button
+                type="button"
+                onClick={() => setAddingItem(true)}
+                disabled={itemSending}
+                className="inline-flex h-9 w-fit items-center gap-1.5 rounded-lg bg-surface-container-low px-3 text-body-compact font-medium text-primary disabled:opacity-60"
+              >
+                <Icon name="add" className="text-[16px]" />
+                Incluir item
+              </button>
+            ) : null}
+            {itemError ? (
+              <p className="text-body-compact text-error" role="alert">
+                {itemError}
+              </p>
             ) : null}
           </div>
           <div className="mt-4 grid gap-2">
@@ -542,6 +543,25 @@ export function OrdersBoard({
             ) : null}
           </div>
         </Drawer>
+      ) : null}
+
+      {selected && addingItem ? (
+        <ItemPickerSheet
+          title="Incluir item"
+          products={counterSaleProducts}
+          confirmLabel="Incluir"
+          onClose={() => setAddingItem(false)}
+          onPick={(pick) => submitItemPick(pick)}
+        />
+      ) : null}
+      {selected && swappingItemId ? (
+        <ItemPickerSheet
+          title="Trocar produto"
+          products={counterSaleProducts}
+          confirmLabel="Confirmar troca"
+          onClose={() => setSwappingItemId(null)}
+          onPick={(pick) => submitItemPick(pick, swappingItemId)}
+        />
       ) : null}
     </div>
   );
