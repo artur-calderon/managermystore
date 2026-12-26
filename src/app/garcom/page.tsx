@@ -85,6 +85,7 @@ async function Waiter() {
         detail: itemDetailWanted(item),
         quantity: item.quantity,
         cancelledAt: item.cancelledAt?.toISOString() ?? null,
+        cancelReason: item.cancelReason,
       })),
     }))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -135,6 +136,7 @@ async function Waiter() {
       canViewOrders={can(actor.role, "orders.view")}
       canClose={can(actor.role, "orders.close")}
       canCancelItems={can(actor.role, "orders.cancel")}
+      canUpdateItems={can(actor.role, "orders.updateItems")}
       panelHref={actor.role === "waiter" ? "/painel/pedidos" : "/painel"}
       showBackToPanel={actor.role !== "waiter"}
     />

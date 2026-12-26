@@ -55,6 +55,7 @@ export async function upsertItemAction(_state: ActionState, formData: FormData):
     revalidatePath("/painel");
     revalidatePath("/painel/pedidos");
     revalidatePath("/painel/mesas");
+    revalidatePath("/garcom");
     return { success: "Item atualizado." };
   } catch (error) {
     return actionError(error);

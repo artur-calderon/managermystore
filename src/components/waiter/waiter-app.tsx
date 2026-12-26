@@ -14,7 +14,7 @@ import { Icon } from "@/components/ui/icon";
 import { OptionsSheet, type SheetSelection } from "@/components/waiter/options-sheet";
 import { groupOrderItems, itemTitle } from "@/lib/order-item-options";
 import { evaluateSelection, hasChoices, selectionKey, type ProductConfig } from "@/lib/product-config";
-import { cancelItemAction, sendWaiterOrderAction, swapItemAction } from "@/modules/orders/actions";
+import { cancelItemAction, sendWaiterOrderAction, swapItemAction, upsertItemAction } from "@/modules/orders/actions";
 import { logoutAction } from "@/modules/tenancy/actions";
 import { BoundForm, SubmitButton, fieldClassName } from "@/components/shared/form";
 
@@ -79,6 +79,7 @@ export type WaiterCounterOrder = {
     detail: string;
     quantity: number;
     cancelledAt: string | null;
+    cancelReason: string | null;
   }[];
 };
 
@@ -159,6 +160,7 @@ export function WaiterApp({
   canViewOrders,
   canClose,
   canCancelItems,
+  canUpdateItems,
   panelHref,
   showBackToPanel = false,
 }: {
@@ -178,6 +180,8 @@ export function WaiterApp({
   canClose: boolean;
   /** Quem pode cancelar/trocar um item já enviado (normalmente admin usando o modo garçom). */
   canCancelItems: boolean;
+  /** Quem pode incluir/alterar item num pedido ainda pendente (normalmente admin usando o modo garçom). */
+  canUpdateItems: boolean;
   panelHref: string;
   /** Gestão (admin/proprietário) usa o modo garçom de passagem: mostra um botão para voltar ao painel. */
   showBackToPanel?: boolean;
@@ -400,6 +404,8 @@ export function WaiterApp({
             categories={categories}
             now={now}
             canClose={canClose}
+            canCancelItems={canCancelItems}
+            canUpdateItems={canUpdateItems}
             onClosed={(message) => {
               showFlash("success", message);
               router.refresh();
@@ -761,6 +767,8 @@ function BalcaoView({
   categories,
   now,
   canClose,
+  canCancelItems,
+  canUpdateItems,
   onClosed,
 }: {
   orders: WaiterCounterOrder[];
@@ -768,6 +776,8 @@ function BalcaoView({
   categories: Category[];
   now: string;
   canClose: boolean;
+  canCancelItems: boolean;
+  canUpdateItems: boolean;
   onClosed: (message: string) => void;
 }) {
   const sorted = [...orders].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
@@ -791,7 +801,16 @@ function BalcaoView({
       ) : (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           {sorted.map((order) => (
-            <CounterOrderCard key={order.id} order={order} now={now} canClose={canClose} onClosed={onClosed} />
+            <CounterOrderCard
+              key={order.id}
+              order={order}
+              products={products}
+              now={now}
+              canClose={canClose}
+              canCancelItems={canCancelItems}
+              canUpdateItems={canUpdateItems}
+              onClosed={onClosed}
+            />
           ))}
         </div>
       )}
@@ -801,18 +820,25 @@ function BalcaoView({
 
 function CounterOrderCard({
   order,
+  products,
   now,
   canClose,
+  canCancelItems,
+  canUpdateItems,
   onClosed,
 }: {
   order: WaiterCounterOrder;
+  products: WaiterProduct[];
   now: string;
   canClose: boolean;
+  canCancelItems: boolean;
+  canUpdateItems: boolean;
   onClosed: (message: string) => void;
 }) {
+  const [swappingItemId, setSwappingItemId] = useState<string | null>(null);
   const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(order.createdAt)) / 60000));
-  const activeItems = order.items.filter((item) => !item.cancelledAt);
   const place = `Venda #${order.sequence}${order.customerName ? ` · ${order.customerName}` : ""}`;
+  const pending = order.status === "pending";
 
   return (
     <article className="flex flex-col gap-2.5 rounded-xl bg-surface-container-lowest p-3 shadow-sm">
@@ -831,14 +857,102 @@ function CounterOrderCard({
         </span>
       </div>
 
-      <ul className="flex flex-col gap-1 text-label-regular text-on-surface">
-        {activeItems.map((item) => (
-          <li key={item.id} className="min-w-0 truncate">
-            {item.quantity}× {item.productName}
-            {item.variantName ? ` (${item.variantName})` : ""}
-          </li>
-        ))}
+      <ul className="flex flex-col gap-1.5 text-label-regular text-on-surface">
+        {order.items.map((item) => {
+          const cancelled = Boolean(item.cancelledAt);
+          return (
+            <li key={item.id} className="flex flex-col gap-1">
+              <div className="min-w-0">
+                <span className={cancelled ? "text-outline line-through" : ""}>
+                  {item.quantity}× {item.productName}
+                  {item.variantName ? ` (${item.variantName})` : ""}
+                </span>
+                {cancelled ? (
+                  <span className="block text-label-micro text-error">
+                    Cancelado{item.cancelReason ? ` · ${item.cancelReason}` : ""}
+                  </span>
+                ) : null}
+              </div>
+              {!cancelled && pending && canCancelItems ? (
+                <div className="flex items-center gap-2 pl-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSwappingItemId(swappingItemId === item.id ? null : item.id)}
+                    className="h-7 rounded-lg bg-primary/10 px-2.5 text-label-micro font-medium text-primary"
+                  >
+                    Trocar produto
+                  </button>
+                  <BoundForm action={cancelItemAction} className="contents">
+                    <input type="hidden" name="orderId" value={order.id} />
+                    <input type="hidden" name="itemId" value={item.id} />
+                    <button
+                      type="submit"
+                      className="h-7 rounded-lg bg-error/10 px-2.5 text-label-micro font-medium text-error"
+                    >
+                      Cancelar item
+                    </button>
+                  </BoundForm>
+                </div>
+              ) : null}
+              {swappingItemId === item.id ? (
+                <BoundForm
+                  action={swapItemAction}
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+                  onSuccess={() => setSwappingItemId(null)}
+                >
+                  <input type="hidden" name="orderId" value={order.id} />
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+                    <option value="">Novo produto</option>
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className={`${fieldClassName} w-16`}
+                    name="quantity"
+                    type="number"
+                    min={1}
+                    defaultValue={item.quantity}
+                  />
+                  <SubmitButton
+                    pendingLabel="Trocando…"
+                    className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+                  >
+                    Confirmar
+                  </SubmitButton>
+                </BoundForm>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
+
+      {pending && canUpdateItems ? (
+        <BoundForm
+          action={upsertItemAction}
+          className="flex flex-wrap items-center gap-1.5 rounded-lg bg-surface-container-low p-2"
+        >
+          <input type="hidden" name="orderId" value={order.id} />
+          <select className={`${fieldClassName} w-auto flex-1`} name="productId" required>
+            <option value="">Adicionar item…</option>
+            {products.map((product) => (
+              <option key={product.id} value={product.id}>
+                {product.name}
+              </option>
+            ))}
+          </select>
+          <input className={`${fieldClassName} w-16`} name="quantity" type="number" min={1} defaultValue={1} />
+          <SubmitButton
+            pendingLabel="Incluindo…"
+            className="h-8 rounded bg-primary px-3 text-label-micro font-medium text-on-primary"
+          >
+            Incluir
+          </SubmitButton>
+        </BoundForm>
+      ) : null}
 
       <div className="flex items-baseline justify-between rounded-lg bg-surface-container-low p-2">
         <span className="text-label-micro text-on-surface-variant uppercase">Total</span>
